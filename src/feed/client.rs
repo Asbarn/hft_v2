@@ -216,8 +216,8 @@ fn handle_message(
             req_id = msg.req_id.as_deref().unwrap_or(""),
             "Heartbeat pong received"
         );
-    } else if msg.is_snapshot() || msg.is_delta() {
-        if let Some(data) = &msg.data {
+    } else if msg.is_orderbook() && (msg.is_snapshot() || msg.is_delta()) {
+        if let Some(data) = msg.as_orderbook_data() {
             let msg_type = msg.msg_type.as_deref().unwrap_or("delta");
 
             // Log raw message info (snapshot at info, delta at debug)
@@ -247,7 +247,7 @@ fn handle_message(
             }
 
             // Dispatch to BookMaintainer for snapshot/delta application
-            maintainer.handle_orderbook_message(msg_type, data, msg.ts.unwrap_or(0));
+            maintainer.handle_orderbook_message(msg_type, &data, msg.ts.unwrap_or(0));
 
             // Record health update (feed is alive)
             health.record_update();
