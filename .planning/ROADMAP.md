@@ -12,7 +12,7 @@ Build a paper-trading market-making engine on Bybit perpetual futures in six pha
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Foundation and Connectivity** - Core types, configuration, logging, and live Bybit WebSocket feed
+- [x] **Phase 1: Foundation and Connectivity** - Core types, configuration, logging, and live Bybit WebSocket feed
 - [ ] **Phase 2: Order Book and Basic Execution** - L2 order book with sub-microsecond updates and order lifecycle management
 - [ ] **Phase 3: Minimum Viable Market Maker** - Fixed-spread quoting with inventory management and risk checks on live data
 - [ ] **Phase 4: Paper Trading Engine and Signal Infrastructure** - Queue-based fill simulation and shared signal computation layer
@@ -34,9 +34,9 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Plans**: 3 plans in 3 waves (sequential)
 
 Plans:
-- [ ] 01-01-PLAN.md -- Core types and integer-tick price representation (TDD, Wave 1)
-- [ ] 01-02-PLAN.md -- TOML configuration, secrets management, and structured logging (Wave 2)
-- [ ] 01-03-PLAN.md -- Bybit WebSocket client with reconnection and clock sync (Wave 3)
+- [x] 01-01-PLAN.md -- Core types and integer-tick price representation (TDD, Wave 1)
+- [x] 01-02-PLAN.md -- TOML configuration, secrets management, and structured logging (Wave 2)
+- [x] 01-03-PLAN.md -- Bybit WebSocket client with reconnection and clock sync (Wave 3)
 
 ### Phase 2: Order Book and Basic Execution
 **Goal**: Live Bybit data maintains a correct, fast L2 order book, and the order execution layer can submit and track orders through their lifecycle
@@ -133,7 +133,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Foundation and Connectivity | 0/3 | Planned | - |
+| 1. Foundation and Connectivity | 3/3 | ✓ Complete | 2026-02-15 |
 | 2. Order Book and Basic Execution | 0/4 | Not started | - |
 | 3. Minimum Viable Market Maker | 0/3 | Not started | - |
 | 4. Paper Trading Engine and Signal Infrastructure | 0/4 | Not started | - |
