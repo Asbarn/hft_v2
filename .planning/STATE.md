@@ -10,28 +10,28 @@ See: .planning/PROJECT.md (updated 2026-02-15)
 ## Current Position
 
 Phase: 1 of 6 (Foundation and Connectivity)
-Plan: 1 of 3 in current phase
+Plan: 2 of 3 in current phase
 Status: Executing
-Last activity: 2026-02-15 -- Plan 01-01 complete: core types with TDD
+Last activity: 2026-02-15 -- Plan 01-02 complete: config, logging, build.rs
 
-Progress: [█░░░░░░░░░] 5%
+Progress: [██░░░░░░░░] 11%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 1
-- Average duration: 6 min
+- Total plans completed: 2
+- Average duration: 4 min
 - Total execution time: 0.1 hours
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| 01-foundation | 1/3 | 6 min | 6 min |
+| 01-foundation | 2/3 | 8 min | 4 min |
 
 **Recent Trend:**
-- Last 5 plans: 01-01 (6 min)
-- Trend: baseline
+- Last 5 plans: 01-01 (6 min), 01-02 (2 min)
+- Trend: accelerating
 
 *Updated after each plan completion*
 
@@ -48,6 +48,10 @@ Recent decisions affecting current work:
 - [01-01]: Price uses i64 (tick differences can be negative), Quantity uses u64 (always non-negative)
 - [01-01]: Sub<Price> returns i64 tick difference, not Price; no Add impl (adding prices is meaningless)
 - [01-01]: OrderIdGenerator uses Ordering::Relaxed atomic counter -- sufficient for single-thread monotonicity
+- [01-02]: Config validation enforces wss:// prefix on WebSocket URLs for security
+- [01-02]: Credentials fully optional (Option<String>) -- missing .env does not crash
+- [01-02]: init_logging returns Option<WorkerGuard> -- caller must hold it for non-blocking writer lifetime
+- [01-02]: log_startup_info takes has_api_key bool -- never logs actual API keys
 
 ### Pending Todos
 
@@ -62,5 +66,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-15
-Stopped at: Completed 01-01-PLAN.md (core types). Next: 01-02 (config, logging, build.rs)
+Stopped at: Completed 01-02-PLAN.md (config, logging, build.rs). Next: 01-03 (WebSocket feed)
 Resume file: None
