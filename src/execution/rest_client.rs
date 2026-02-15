@@ -1,0 +1,528 @@
+use anyhow::{anyhow, Result};
+use hmac::{Hmac, Mac};
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// Authenticated REST client for Bybit V5 API.
+///
+/// Handles HMAC-SHA256 signing, timestamp injection, and recv_window for all
+/// authenticated API calls. All order operations go through this client.
+pub struct BybitRestClient {
+    client: reqwest::Client,
+    base_url: String,
+    api_key: String,
+    api_secret: String,
+    recv_window: u64,
+}
+
+/// Generic Bybit V5 API response wrapper.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiResponse<T> {
+    pub ret_code: i32,
+    pub ret_msg: String,
+    pub result: T,
+    pub time: u64,
+}
+
+// -- Request types --
+
+/// Request body for POST /v5/order/create.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaceOrderRequest {
+    pub category: &'static str,
+    pub symbol: String,
+    pub side: String,
+    pub order_type: String,
+    pub qty: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_in_force: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order_link_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reduce_only: Option<bool>,
+    pub position_idx: u8,
+}
+
+/// Request body for POST /v5/order/amend.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AmendOrderRequest {
+    pub category: &'static str,
+    pub symbol: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order_link_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qty: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<String>,
+}
+
+/// Request body for POST /v5/order/cancel.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelOrderRequest {
+    pub category: &'static str,
+    pub symbol: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order_link_id: Option<String>,
+}
+
+// -- Response types --
+
+/// Response result from POST /v5/order/create.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaceOrderResponse {
+    pub order_id: String,
+    pub order_link_id: String,
+}
+
+/// Response result from POST /v5/order/amend.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AmendOrderResponse {
+    pub order_id: String,
+    pub order_link_id: String,
+}
+
+/// Response result from POST /v5/order/cancel.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelOrderResponse {
+    pub order_id: String,
+    pub order_link_id: String,
+}
+
+/// Position information from GET /v5/position/list.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionInfo {
+    pub symbol: String,
+    pub side: String,
+    pub size: String,
+    pub avg_price: String,
+    pub position_value: String,
+    pub unrealised_pnl: String,
+    pub leverage: String,
+}
+
+/// Container for position list result.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionListResult {
+    pub list: Vec<PositionInfo>,
+}
+
+/// Open order information from GET /v5/order/realtime.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenOrderInfo {
+    pub order_id: String,
+    pub order_link_id: String,
+    pub symbol: String,
+    pub side: String,
+    pub order_type: String,
+    pub price: String,
+    pub qty: String,
+    pub cum_exec_qty: String,
+    pub order_status: String,
+}
+
+/// Container for open orders result.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenOrderListResult {
+    pub list: Vec<OpenOrderInfo>,
+}
+
+impl BybitRestClient {
+    /// Create a new authenticated REST client.
+    pub fn new(
+        base_url: String,
+        api_key: String,
+        api_secret: String,
+        recv_window: u64,
+    ) -> Self {
+        Self {
+            client: reqwest::Client::new(),
+            base_url,
+            api_key,
+            api_secret,
+            recv_window,
+        }
+    }
+
+    /// Compute HMAC-SHA256 signature for a Bybit V5 API request.
+    ///
+    /// Signing string format: `{timestamp_ms}{api_key}{recv_window}{payload}`
+    /// where payload is the JSON body (POST) or query string (GET).
+    pub fn sign(&self, timestamp_ms: u64, payload: &str) -> String {
+        let sign_str = format!(
+            "{}{}{}{}",
+            timestamp_ms, self.api_key, self.recv_window, payload
+        );
+        let mut mac = HmacSha256::new_from_slice(self.api_secret.as_bytes())
+            .expect("HMAC can take key of any size");
+        mac.update(sign_str.as_bytes());
+        hex::encode(mac.finalize().into_bytes())
+    }
+
+    /// Place a new order via POST /v5/order/create.
+    pub async fn place_order(
+        &self,
+        request: &PlaceOrderRequest,
+    ) -> Result<PlaceOrderResponse> {
+        let timestamp = crate::feed::clock::server_time_ms();
+        let body = serde_json::to_string(request)?;
+        let signature = self.sign(timestamp, &body);
+
+        let resp = self
+            .client
+            .post(format!("{}/v5/order/create", self.base_url))
+            .header("X-BAPI-API-KEY", &self.api_key)
+            .header("X-BAPI-TIMESTAMP", timestamp.to_string())
+            .header("X-BAPI-SIGN", &signature)
+            .header("X-BAPI-RECV-WINDOW", self.recv_window.to_string())
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .await?;
+
+        let response: ApiResponse<PlaceOrderResponse> = resp.json().await?;
+        if response.ret_code != 0 {
+            return Err(anyhow!(
+                "place_order failed: retCode={}, retMsg={}",
+                response.ret_code,
+                response.ret_msg
+            ));
+        }
+        Ok(response.result)
+    }
+
+    /// Amend an existing order via POST /v5/order/amend.
+    pub async fn amend_order(
+        &self,
+        request: &AmendOrderRequest,
+    ) -> Result<AmendOrderResponse> {
+        let timestamp = crate::feed::clock::server_time_ms();
+        let body = serde_json::to_string(request)?;
+        let signature = self.sign(timestamp, &body);
+
+        let resp = self
+            .client
+            .post(format!("{}/v5/order/amend", self.base_url))
+            .header("X-BAPI-API-KEY", &self.api_key)
+            .header("X-BAPI-TIMESTAMP", timestamp.to_string())
+            .header("X-BAPI-SIGN", &signature)
+            .header("X-BAPI-RECV-WINDOW", self.recv_window.to_string())
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .await?;
+
+        let response: ApiResponse<AmendOrderResponse> = resp.json().await?;
+        if response.ret_code != 0 {
+            return Err(anyhow!(
+                "amend_order failed: retCode={}, retMsg={}",
+                response.ret_code,
+                response.ret_msg
+            ));
+        }
+        Ok(response.result)
+    }
+
+    /// Cancel an order via POST /v5/order/cancel.
+    pub async fn cancel_order(
+        &self,
+        request: &CancelOrderRequest,
+    ) -> Result<CancelOrderResponse> {
+        let timestamp = crate::feed::clock::server_time_ms();
+        let body = serde_json::to_string(request)?;
+        let signature = self.sign(timestamp, &body);
+
+        let resp = self
+            .client
+            .post(format!("{}/v5/order/cancel", self.base_url))
+            .header("X-BAPI-API-KEY", &self.api_key)
+            .header("X-BAPI-TIMESTAMP", timestamp.to_string())
+            .header("X-BAPI-SIGN", &signature)
+            .header("X-BAPI-RECV-WINDOW", self.recv_window.to_string())
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .await?;
+
+        let response: ApiResponse<CancelOrderResponse> = resp.json().await?;
+        if response.ret_code != 0 {
+            return Err(anyhow!(
+                "cancel_order failed: retCode={}, retMsg={}",
+                response.ret_code,
+                response.ret_msg
+            ));
+        }
+        Ok(response.result)
+    }
+
+    /// Get positions for a symbol via GET /v5/position/list.
+    pub async fn get_positions(&self, symbol: &str) -> Result<Vec<PositionInfo>> {
+        let query = format!("category=linear&symbol={}", symbol);
+        let timestamp = crate::feed::clock::server_time_ms();
+        let signature = self.sign(timestamp, &query);
+
+        let resp = self
+            .client
+            .get(format!("{}/v5/position/list?{}", self.base_url, query))
+            .header("X-BAPI-API-KEY", &self.api_key)
+            .header("X-BAPI-TIMESTAMP", timestamp.to_string())
+            .header("X-BAPI-SIGN", &signature)
+            .header("X-BAPI-RECV-WINDOW", self.recv_window.to_string())
+            .send()
+            .await?;
+
+        let response: ApiResponse<PositionListResult> = resp.json().await?;
+        if response.ret_code != 0 {
+            return Err(anyhow!(
+                "get_positions failed: retCode={}, retMsg={}",
+                response.ret_code,
+                response.ret_msg
+            ));
+        }
+        Ok(response.result.list)
+    }
+
+    /// Get open orders for a symbol via GET /v5/order/realtime.
+    pub async fn get_open_orders(&self, symbol: &str) -> Result<Vec<OpenOrderInfo>> {
+        let query = format!("category=linear&symbol={}", symbol);
+        let timestamp = crate::feed::clock::server_time_ms();
+        let signature = self.sign(timestamp, &query);
+
+        let resp = self
+            .client
+            .get(format!("{}/v5/order/realtime?{}", self.base_url, query))
+            .header("X-BAPI-API-KEY", &self.api_key)
+            .header("X-BAPI-TIMESTAMP", timestamp.to_string())
+            .header("X-BAPI-SIGN", &signature)
+            .header("X-BAPI-RECV-WINDOW", self.recv_window.to_string())
+            .send()
+            .await?;
+
+        let response: ApiResponse<OpenOrderListResult> = resp.json().await?;
+        if response.ret_code != 0 {
+            return Err(anyhow!(
+                "get_open_orders failed: retCode={}, retMsg={}",
+                response.ret_code,
+                response.ret_msg
+            ));
+        }
+        Ok(response.result.list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_hmac_signing() {
+        // Deterministic test: given known inputs, verify the HMAC-SHA256 output.
+        let client = BybitRestClient::new(
+            "https://api-demo.bybit.com".to_string(),
+            "test_api_key".to_string(),
+            "test_api_secret".to_string(),
+            5000,
+        );
+
+        // Sign string: "1234567890test_api_key5000{\"symbol\":\"BTCUSDT\"}"
+        let signature = client.sign(1234567890, r#"{"symbol":"BTCUSDT"}"#);
+
+        // Independently compute expected value:
+        // sign_str = "1234567890test_api_key5000{\"symbol\":\"BTCUSDT\"}"
+        // HMAC-SHA256(key="test_api_secret", msg=sign_str) -> hex
+        let expected = {
+            let sign_str = "1234567890test_api_key5000{\"symbol\":\"BTCUSDT\"}";
+            let mut mac = HmacSha256::new_from_slice(b"test_api_secret")
+                .expect("HMAC key");
+            mac.update(sign_str.as_bytes());
+            hex::encode(mac.finalize().into_bytes())
+        };
+
+        assert_eq!(signature, expected);
+        // Verify it's a valid 64-char lowercase hex string
+        assert_eq!(signature.len(), 64);
+        assert!(signature.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(signature, signature.to_lowercase());
+    }
+
+    #[test]
+    fn test_hmac_signing_empty_payload() {
+        let client = BybitRestClient::new(
+            "https://api-demo.bybit.com".to_string(),
+            "my_key".to_string(),
+            "my_secret".to_string(),
+            5000,
+        );
+
+        let sig = client.sign(9999999999, "");
+        assert_eq!(sig.len(), 64);
+        assert!(sig.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn test_hmac_signing_get_query() {
+        // GET signing uses query string as payload
+        let client = BybitRestClient::new(
+            "https://api-demo.bybit.com".to_string(),
+            "key123".to_string(),
+            "secret456".to_string(),
+            5000,
+        );
+
+        let sig = client.sign(1700000000000, "category=linear&symbol=BTCUSDT");
+        assert_eq!(sig.len(), 64);
+
+        // Same inputs must produce same output (deterministic)
+        let sig2 = client.sign(1700000000000, "category=linear&symbol=BTCUSDT");
+        assert_eq!(sig, sig2);
+
+        // Different timestamp must produce different signature
+        let sig3 = client.sign(1700000000001, "category=linear&symbol=BTCUSDT");
+        assert_ne!(sig, sig3);
+    }
+
+    #[test]
+    fn test_place_order_request_serialization() {
+        let request = PlaceOrderRequest {
+            category: "linear",
+            symbol: "BTCUSDT".to_string(),
+            side: "Buy".to_string(),
+            order_type: "Limit".to_string(),
+            qty: "0.001".to_string(),
+            price: Some("69100.00".to_string()),
+            time_in_force: Some("GTC".to_string()),
+            order_link_id: Some("my_order_1".to_string()),
+            reduce_only: None,
+            position_idx: 0,
+        };
+
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(json.contains("\"category\":\"linear\""));
+        assert!(json.contains("\"symbol\":\"BTCUSDT\""));
+        assert!(json.contains("\"side\":\"Buy\""));
+        assert!(json.contains("\"orderType\":\"Limit\""));
+        assert!(json.contains("\"qty\":\"0.001\""));
+        assert!(json.contains("\"price\":\"69100.00\""));
+        assert!(json.contains("\"timeInForce\":\"GTC\""));
+        assert!(json.contains("\"orderLinkId\":\"my_order_1\""));
+        // reduce_only is None, should be skipped
+        assert!(!json.contains("reduceOnly"));
+    }
+
+    #[test]
+    fn test_place_order_request_market_order_no_price() {
+        let request = PlaceOrderRequest {
+            category: "linear",
+            symbol: "BTCUSDT".to_string(),
+            side: "Sell".to_string(),
+            order_type: "Market".to_string(),
+            qty: "0.01".to_string(),
+            price: None,
+            time_in_force: Some("IOC".to_string()),
+            order_link_id: None,
+            reduce_only: Some(true),
+            position_idx: 0,
+        };
+
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(!json.contains("\"price\""));
+        assert!(!json.contains("\"orderLinkId\""));
+        assert!(json.contains("\"reduceOnly\":true"));
+    }
+
+    #[test]
+    fn test_amend_order_request_serialization() {
+        let request = AmendOrderRequest {
+            category: "linear",
+            symbol: "BTCUSDT".to_string(),
+            order_id: None,
+            order_link_id: Some("my_order_1".to_string()),
+            qty: None,
+            price: Some("69200.00".to_string()),
+        };
+
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(json.contains("\"orderLinkId\":\"my_order_1\""));
+        assert!(json.contains("\"price\":\"69200.00\""));
+        assert!(!json.contains("\"orderId\""));
+        assert!(!json.contains("\"qty\""));
+    }
+
+    #[test]
+    fn test_cancel_order_request_serialization() {
+        let request = CancelOrderRequest {
+            category: "linear",
+            symbol: "BTCUSDT".to_string(),
+            order_id: Some("EX_ORDER_123".to_string()),
+            order_link_id: None,
+        };
+
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(json.contains("\"orderId\":\"EX_ORDER_123\""));
+        assert!(!json.contains("\"orderLinkId\""));
+    }
+
+    #[test]
+    fn test_api_response_deserialization() {
+        let json = r#"{
+            "retCode": 0,
+            "retMsg": "OK",
+            "result": {
+                "orderId": "1234567890",
+                "orderLinkId": "my_link_id"
+            },
+            "time": 1700000000000
+        }"#;
+
+        let resp: ApiResponse<PlaceOrderResponse> = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.ret_code, 0);
+        assert_eq!(resp.ret_msg, "OK");
+        assert_eq!(resp.result.order_id, "1234567890");
+        assert_eq!(resp.result.order_link_id, "my_link_id");
+    }
+
+    #[test]
+    fn test_position_info_deserialization() {
+        let json = r#"{
+            "retCode": 0,
+            "retMsg": "OK",
+            "result": {
+                "list": [{
+                    "symbol": "BTCUSDT",
+                    "side": "Buy",
+                    "size": "0.001",
+                    "avgPrice": "69000.00",
+                    "positionValue": "69.00",
+                    "unrealisedPnl": "0.50",
+                    "leverage": "10"
+                }]
+            },
+            "time": 1700000000000
+        }"#;
+
+        let resp: ApiResponse<PositionListResult> = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.ret_code, 0);
+        assert_eq!(resp.result.list.len(), 1);
+        assert_eq!(resp.result.list[0].symbol, "BTCUSDT");
+        assert_eq!(resp.result.list[0].side, "Buy");
+        assert_eq!(resp.result.list[0].size, "0.001");
+    }
+}
