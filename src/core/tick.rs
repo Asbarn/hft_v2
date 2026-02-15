@@ -1,5 +1,54 @@
-// Tick configuration and OrderIdGenerator
-// Implementation will follow after tests (TDD Red phase)
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
+
+/// Generates collision-free order IDs in `{boot_epoch_ms}_{counter}` format.
+///
+/// The boot epoch is captured once at construction time. The counter increments
+/// monotonically with each call. Combined, these guarantee uniqueness within
+/// a single process lifetime.
+///
+/// IDs are designed to fit within 36 characters (Bybit's order ID limit).
+/// A 13-digit epoch ms + underscore + up to 20-digit counter = 34 chars max.
+pub struct OrderIdGenerator {
+    boot_epoch_ms: u64,
+    counter: AtomicU64,
+}
+
+impl OrderIdGenerator {
+    /// Create a new generator, capturing the current time as the boot epoch.
+    pub fn new() -> Self {
+        let duration = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .expect("system time before Unix epoch");
+        OrderIdGenerator {
+            boot_epoch_ms: duration.as_millis() as u64,
+            counter: AtomicU64::new(0),
+        }
+    }
+
+    /// Generate the next order ID as a String.
+    /// Format: `"{boot_epoch_ms}_{counter}"`
+    ///
+    /// This allocates a String. For hot-path usage, prefer `next_raw()`.
+    pub fn next_id(&self) -> String {
+        let count = self.counter.fetch_add(1, Ordering::Relaxed);
+        format!("{}_{}", self.boot_epoch_ms, count)
+    }
+
+    /// Get the next raw (boot_epoch_ms, counter) pair without String allocation.
+    /// Suitable for hot-path usage where you want to defer formatting.
+    #[inline]
+    pub fn next_raw(&self) -> (u64, u64) {
+        let count = self.counter.fetch_add(1, Ordering::Relaxed);
+        (self.boot_epoch_ms, count)
+    }
+}
+
+impl Default for OrderIdGenerator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 #[cfg(test)]
 mod tests {

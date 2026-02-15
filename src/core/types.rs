@@ -1,5 +1,169 @@
-// Core types: Price, Quantity, Side, Timestamp
-// Implementation will follow after tests (TDD Red phase)
+use std::fmt;
+use std::time::SystemTime;
+
+/// Price in integer ticks. 1 tick = instrument's minimum price increment.
+/// For BTCUSDT: tick_size=0.01, so Price(6723450) = $67,234.50
+/// All arithmetic on hot path uses ticks. Convert to/from f64 only at I/O boundaries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Price(i64);
+
+impl Price {
+    /// Zero price constant.
+    pub const ZERO: Price = Price(0);
+
+    /// Create a price from raw tick count.
+    #[inline(always)]
+    pub const fn from_ticks(ticks: i64) -> Self {
+        Price(ticks)
+    }
+
+    /// Get the raw tick count.
+    #[inline(always)]
+    pub const fn as_ticks(self) -> i64 {
+        self.0
+    }
+
+    /// Convert from f64 price to integer ticks.
+    /// `tick_size` is the instrument's minimum price increment (e.g., 0.01 for BTCUSDT).
+    #[inline]
+    pub fn from_f64(price: f64, tick_size: f64) -> Self {
+        Price((price / tick_size).round() as i64)
+    }
+
+    /// Convert from string price to integer ticks.
+    /// `tick_size_recip` is the precomputed reciprocal of tick_size (e.g., 100.0 for tick_size=0.01).
+    /// Uses multiplication instead of division for hot-path performance.
+    #[inline]
+    pub fn from_str(s: &str, tick_size_recip: f64) -> Self {
+        let price: f64 = s.parse().expect("invalid price string");
+        Price((price * tick_size_recip).round() as i64)
+    }
+
+    /// Convert from integer ticks back to f64 price.
+    /// `tick_size` is the instrument's minimum price increment.
+    #[inline]
+    pub fn to_f64(self, tick_size: f64) -> f64 {
+        self.0 as f64 * tick_size
+    }
+}
+
+impl std::ops::Sub for Price {
+    type Output = i64;
+
+    /// Subtracting two prices yields a tick difference (i64), not a Price.
+    #[inline(always)]
+    fn sub(self, rhs: Self) -> i64 {
+        self.0 - rhs.0
+    }
+}
+
+impl fmt::Display for Price {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Price({})", self.0)
+    }
+}
+
+/// Quantity in integer lots. 1 lot = instrument's minimum quantity increment.
+/// For BTCUSDT: lot_size=0.001, so Quantity(1234) = 1.234 BTC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Quantity(u64);
+
+impl Quantity {
+    /// Zero quantity constant.
+    pub const ZERO: Quantity = Quantity(0);
+
+    /// Create a quantity from raw lot count.
+    #[inline(always)]
+    pub const fn from_raw(raw: u64) -> Self {
+        Quantity(raw)
+    }
+
+    /// Get the raw lot count.
+    #[inline(always)]
+    pub const fn as_raw(self) -> u64 {
+        self.0
+    }
+
+    /// Convert from f64 quantity to integer lots.
+    /// `lot_size_recip` is the precomputed reciprocal of lot_size (e.g., 1000.0 for lot_size=0.001).
+    #[inline]
+    pub fn from_f64(qty: f64, lot_size_recip: f64) -> Self {
+        Quantity((qty * lot_size_recip).round() as u64)
+    }
+
+    /// Convert from integer lots back to f64 quantity.
+    /// `lot_size` is the instrument's minimum quantity increment.
+    #[inline]
+    pub fn to_f64(self, lot_size: f64) -> f64 {
+        self.0 as f64 * lot_size
+    }
+}
+
+impl fmt::Display for Quantity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Qty({})", self.0)
+    }
+}
+
+/// Trade side: Buy or Sell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Side {
+    Buy,
+    Sell,
+}
+
+impl Side {
+    /// Return the opposite side.
+    #[inline(always)]
+    pub const fn opposite(self) -> Self {
+        match self {
+            Side::Buy => Side::Sell,
+            Side::Sell => Side::Buy,
+        }
+    }
+}
+
+impl fmt::Display for Side {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Side::Buy => write!(f, "Buy"),
+            Side::Sell => write!(f, "Sell"),
+        }
+    }
+}
+
+/// Timestamp wrapping milliseconds since Unix epoch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Timestamp(u64);
+
+impl Timestamp {
+    /// Get the current time as a Timestamp.
+    #[inline]
+    pub fn now() -> Self {
+        let duration = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .expect("system time before Unix epoch");
+        Timestamp(duration.as_millis() as u64)
+    }
+
+    /// Create a timestamp from milliseconds since Unix epoch.
+    #[inline(always)]
+    pub const fn from_millis(ms: u64) -> Self {
+        Timestamp(ms)
+    }
+
+    /// Get the milliseconds since Unix epoch.
+    #[inline(always)]
+    pub const fn as_millis(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for Timestamp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}ms", self.0)
+    }
+}
 
 #[cfg(test)]
 mod tests {
