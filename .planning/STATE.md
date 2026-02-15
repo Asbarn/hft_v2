@@ -5,23 +5,23 @@
 See: .planning/PROJECT.md (updated 2026-02-15)
 
 **Core value:** The shared signal infrastructure computed once per tick and consumed by all strategies must be correct, fast, and zero-allocation -- everything else builds on this foundation
-**Current focus:** Phase 3 in progress -- Strategy, risk management complete; integration wiring next
+**Current focus:** Phase 3 complete -- Fixed-spread market maker running end-to-end on Bybit Demo Trading
 
 ## Current Position
 
-Phase: 3 of 6 (Minimum Viable Market Maker)
-Plan: 2 of 3 in current phase (complete)
-Status: Executing
-Last activity: 2026-02-15 -- Plan 03-02 complete: Risk management layer with kill switch, pre-trade gate, price velocity monitor
+Phase: 3 of 6 (Minimum Viable Market Maker - COMPLETE)
+Plan: 3 of 3 in current phase (complete)
+Status: Phase complete
+Last activity: 2026-02-16 -- Plan 03-03 complete: Integration wiring, QuoteManager, private WS, event loop, SIGINT kill switch
 
-Progress: [██████░░░░] 56%
+Progress: [███████░░░] 62%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 9
-- Average duration: 7.1 min
-- Total execution time: 1.1 hours
+- Total plans completed: 10
+- Average duration: 7.8 min
+- Total execution time: 1.3 hours
 
 **By Phase:**
 
@@ -29,11 +29,11 @@ Progress: [██████░░░░] 56%
 |-------|-------|-------|----------|
 | 01-foundation | 3/3 | 13 min | 4.3 min |
 | 02-order-book | 4/4 | 40 min | 10.0 min |
-| 03-market-maker | 2/3 | 9 min | 4.5 min |
+| 03-market-maker | 3/3 | 26 min | 8.7 min |
 
 **Recent Trend:**
-- Last 5 plans: 02-02 (6 min), 02-04 (7 min), 03-01 (5 min), 03-02 (4 min)
-- Trend: Accelerating -- well-scoped plans consistently under 5 min
+- Last 5 plans: 02-04 (7 min), 03-01 (5 min), 03-02 (4 min), 03-03 (17 min)
+- Trend: Integration plans take longer (more cross-cutting changes); core logic plans remain fast
 
 *Updated after each plan completion*
 
@@ -86,6 +86,12 @@ Recent decisions affecting current work:
 - [03-02]: Risk check priority: kill switch > stale data > velocity > daily loss > position > aggregate > fat-finger
 - [03-02]: Stale data, velocity breach, and daily loss auto-trigger the kill switch (defense-in-depth)
 - [03-02]: PriceVelocityMonitor needs 3+ samples (2+ returns) before computing sigma -- avoids startup false positives
+- [03-03]: Arc<Mutex<OrderBook>> shared between feed and strategy tasks with brief lock durations (microseconds)
+- [03-03]: run_feed_shared() added alongside original run_feed() to preserve backward compatibility
+- [03-03]: QuoteManager tick-size tolerance (>= 1 tick) prevents order churn (MM-08)
+- [03-03]: Private WS auth uses 'GET/realtime{expires}' signature format (different from REST)
+- [03-03]: Amend-first with cancel-recreate fallback for order reconciliation robustness
+- [03-03]: SIGINT handler triggers kill switch with 2-second grace period for cancel_all and log flush
 
 ### Pending Todos
 
@@ -99,6 +105,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-02-15
-Stopped at: Completed 03-02-PLAN.md (Risk management: kill switch, pre-trade gate, velocity monitor). Next: 03-03 (integration wiring)
+Last session: 2026-02-16
+Stopped at: Completed 03-03-PLAN.md (Integration: QuoteManager, private WS, event loop, SIGINT kill switch). Phase 3 COMPLETE. Next: Phase 4 (Signal Infrastructure)
 Resume file: None
