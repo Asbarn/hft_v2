@@ -10,29 +10,29 @@ See: .planning/PROJECT.md (updated 2026-02-15)
 ## Current Position
 
 Phase: 2 of 6 (Order Book and Basic Execution)
-Plan: 1 of 4 in current phase
+Plan: 3 of 4 in current phase
 Status: In Progress
-Last activity: 2026-02-15 -- Plan 02-01 complete: ArrayOrderBook, BookMetrics, tick_size fix
+Last activity: 2026-02-15 -- Plan 02-03 complete: Execution layer with REST client, order state machine, rate limiter, self-match prevention, reconciliation
 
-Progress: [███░░░░░░░] 22%
+Progress: [████░░░░░░] 33%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 4
-- Average duration: 6.5 min
-- Total execution time: 0.4 hours
+- Total plans completed: 5
+- Average duration: 7.8 min
+- Total execution time: 0.7 hours
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 01-foundation | 3/3 | 13 min | 4.3 min |
-| 02-order-book | 1/4 | 13 min | 13 min |
+| 02-order-book | 2/4 | 27 min | 13.5 min |
 
 **Recent Trend:**
-- Last 5 plans: 01-01 (6 min), 01-02 (2 min), 01-03 (5 min), 02-01 (13 min)
-- Trend: increasing (TDD plan with more complex implementation)
+- Last 5 plans: 01-02 (2 min), 01-03 (5 min), 02-01 (13 min), 02-03 (14 min)
+- Trend: increasing (more complex implementations in Phase 2)
 
 *Updated after each plan completion*
 
@@ -63,6 +63,10 @@ Recent decisions affecting current work:
 - [02-01]: NO_BEST sentinel = BOOK_DEPTH for branch-free BBO access
 - [02-01]: BookMetrics microprice in tick-space (not dollar-space) for consistency
 - [02-01]: tick_size corrected from 0.01 to 0.10 for BTCUSDT (verified via live Bybit API)
+- [02-03]: Rate limiter uses strict < comparison for window boundary (entry at cutoff kept) -- prevents off-by-one
+- [02-03]: Reconciler position uses i64 lots with 1000x multiplier for lot_size=0.001 -- needs parameterization for other symbols
+- [02-03]: REST retCode=0 treated as Acked; private WebSocket fill tracking deferred to Phase 3
+- [02-03]: Self-match prevention is client-side heuristic; exchange SMP (CancelBySmp) is safety net
 
 ### Pending Todos
 
@@ -77,5 +81,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-15
-Stopped at: Completed 02-01-PLAN.md (ArrayOrderBook, BookMetrics, tick_size fix). Next: 02-02 (Book Maintenance)
+Stopped at: Completed 02-03-PLAN.md (Execution layer: REST client, order state machine, rate limiter, self-match, reconciliation). Next: 02-02 or 02-04 (remaining Phase 2 plans)
 Resume file: None
