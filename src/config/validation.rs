@@ -63,7 +63,7 @@ mod tests {
             },
             symbol: SymbolConfig {
                 name: "BTCUSDT".to_string(),
-                tick_size: 0.01,
+                tick_size: 0.10,
                 lot_size: 0.001,
             },
             logging: LoggingConfig {
@@ -164,14 +164,14 @@ mod tests {
         assert!(config.is_ok(), "Failed to load config.toml: {:?}", config.err());
         let config = config.unwrap();
         assert_eq!(config.symbol.name, "BTCUSDT");
-        assert!((config.symbol.tick_size - 0.01).abs() < f64::EPSILON);
+        assert!((config.symbol.tick_size - 0.10).abs() < f64::EPSILON);
         assert!((config.symbol.lot_size - 0.001).abs() < f64::EPSILON);
     }
 
     #[test]
     fn test_tick_size_recip() {
         let config = valid_config();
-        assert!((config.symbol.tick_size_recip() - 100.0).abs() < f64::EPSILON);
+        assert!((config.symbol.tick_size_recip() - 10.0).abs() < f64::EPSILON);
     }
 
     #[test]

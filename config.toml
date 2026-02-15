@@ -12,7 +12,8 @@ recv_window_ms = 5000
 
 [symbol]
 name = "BTCUSDT"
-tick_size = 0.01
+# BTCUSDT tick_size is 0.10 (verified via Bybit GET /v5/market/instruments-info on 2026-02-15)
+tick_size = 0.10
 lot_size = 0.001
 
 [logging]

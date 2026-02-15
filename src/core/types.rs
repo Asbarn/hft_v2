@@ -2,7 +2,7 @@ use std::fmt;
 use std::time::SystemTime;
 
 /// Price in integer ticks. 1 tick = instrument's minimum price increment.
-/// For BTCUSDT: tick_size=0.01, so Price(6723450) = $67,234.50
+/// For BTCUSDT: tick_size=0.10, so Price(672345) = $67,234.50
 /// All arithmetic on hot path uses ticks. Convert to/from f64 only at I/O boundaries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Price(i64);
@@ -24,14 +24,14 @@ impl Price {
     }
 
     /// Convert from f64 price to integer ticks.
-    /// `tick_size` is the instrument's minimum price increment (e.g., 0.01 for BTCUSDT).
+    /// `tick_size` is the instrument's minimum price increment (e.g., 0.10 for BTCUSDT).
     #[inline]
     pub fn from_f64(price: f64, tick_size: f64) -> Self {
         Price((price / tick_size).round() as i64)
     }
 
     /// Convert from string price to integer ticks.
-    /// `tick_size_recip` is the precomputed reciprocal of tick_size (e.g., 100.0 for tick_size=0.01).
+    /// `tick_size_recip` is the precomputed reciprocal of tick_size (e.g., 10.0 for BTCUSDT tick_size=0.10).
     /// Uses multiplication instead of division for hot-path performance.
     #[inline]
     pub fn from_str(s: &str, tick_size_recip: f64) -> Self {
