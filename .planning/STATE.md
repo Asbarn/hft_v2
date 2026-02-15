@@ -5,23 +5,23 @@
 See: .planning/PROJECT.md (updated 2026-02-15)
 
 **Core value:** The shared signal infrastructure computed once per tick and consumed by all strategies must be correct, fast, and zero-allocation -- everything else builds on this foundation
-**Current focus:** Phase 2 Complete -- Ready for Phase 3 (Market Making Strategy)
+**Current focus:** Phase 3 in progress -- Fixed-spread strategy and config built, risk management next
 
 ## Current Position
 
-Phase: 2 of 6 (Order Book and Basic Execution) -- COMPLETE
-Plan: 4 of 4 in current phase (all done)
-Status: Phase Complete
-Last activity: 2026-02-15 -- Plan 02-04 complete: Trade/ticker feed ingestion, raw logging, Phase 2 fully wired
+Phase: 3 of 6 (Minimum Viable Market Maker)
+Plan: 1 of 3 in current phase (complete)
+Status: Executing
+Last activity: 2026-02-15 -- Plan 03-01 complete: Fixed-spread quoting strategy with inventory skew, config extensions
 
-Progress: [████░░░░░░] 44%
+Progress: [█████░░░░░] 50%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 7
-- Average duration: 7.7 min
-- Total execution time: 0.9 hours
+- Total plans completed: 8
+- Average duration: 7.4 min
+- Total execution time: 1.0 hours
 
 **By Phase:**
 
@@ -29,10 +29,11 @@ Progress: [████░░░░░░] 44%
 |-------|-------|-------|----------|
 | 01-foundation | 3/3 | 13 min | 4.3 min |
 | 02-order-book | 4/4 | 40 min | 10.0 min |
+| 03-market-maker | 1/3 | 5 min | 5.0 min |
 
 **Recent Trend:**
-- Last 5 plans: 02-01 (13 min), 02-03 (14 min), 02-02 (6 min), 02-04 (7 min)
-- Trend: Phase 2 plans vary in complexity (6-14 min)
+- Last 5 plans: 02-03 (14 min), 02-02 (6 min), 02-04 (7 min), 03-01 (5 min)
+- Trend: Stabilizing around 5-7 min for well-scoped plans
 
 *Updated after each plan completion*
 
@@ -76,6 +77,10 @@ Recent decisions affecting current work:
 - [02-04]: TradeBuffer capacity=1024 stores last 1024 trades for Phase 4 signal computation
 - [02-04]: RawMessageLogger flushes every 1000 messages (not time-based) for write batching
 - [02-04]: FeedConfig metrics_log_interval_secs replaces hardcoded constant (config-driven)
+- [03-01]: StrategyConfig.max_position_lots co-located in strategy config (not risk) -- strategy needs it for skew and hard limits
+- [03-01]: Daily loss tracked in ticks (integer) to avoid f64 drift -- convert to USD only for display
+- [03-01]: Min spread floor enforced by proportional scaling of both offsets when effective spread < min_spread_ticks
+- [03-01]: Inventory skew formula: -(position/max_position) * skew_factor * half_spread_ticks -- linear, configurable
 
 ### Pending Todos
 
@@ -90,5 +95,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-15
-Stopped at: Completed 02-04-PLAN.md (Trade/ticker feed ingestion, raw logging, Phase 2 complete). Next: Phase 3 planning
+Stopped at: Completed 03-01-PLAN.md (Fixed-spread quoting strategy, config extensions). Next: 03-02 (risk management)
 Resume file: None
