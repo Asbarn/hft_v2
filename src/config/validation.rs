@@ -57,6 +57,18 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
         config.book.comparison_interval_secs
     );
 
+    // Feed validation
+    ensure!(
+        !config.feed.raw_log_dir.is_empty(),
+        "feed.raw_log_dir must not be empty"
+    );
+    ensure!(
+        config.feed.metrics_log_interval_secs >= 1
+            && config.feed.metrics_log_interval_secs <= 60,
+        "feed.metrics_log_interval_secs must be 1-60, got {}",
+        config.feed.metrics_log_interval_secs
+    );
+
     // Execution validation
     ensure!(
         config.execution.reconciliation_interval_secs >= 10
@@ -86,7 +98,7 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::settings::{BookConfig, ExchangeConfig, ExecutionConfig, LoggingConfig, SymbolConfig};
+    use crate::config::settings::{BookConfig, ExchangeConfig, ExecutionConfig, FeedConfig, LoggingConfig, SymbolConfig};
 
     fn valid_config() -> Config {
         Config {
@@ -115,6 +127,11 @@ mod tests {
                 create_rate_limit: 10,
                 amend_rate_limit: 10,
                 cancel_rate_limit: 20,
+            },
+            feed: FeedConfig {
+                raw_log_enabled: true,
+                raw_log_dir: "./data".to_string(),
+                metrics_log_interval_secs: 5,
             },
         }
     }
@@ -215,6 +232,9 @@ mod tests {
         assert_eq!(config.execution.create_rate_limit, 10);
         assert_eq!(config.book.stale_threshold_secs, 5);
         assert_eq!(config.book.comparison_interval_secs, 30);
+        assert!(config.feed.raw_log_enabled);
+        assert_eq!(config.feed.raw_log_dir, "./data");
+        assert_eq!(config.feed.metrics_log_interval_secs, 5);
     }
 
     #[test]
@@ -321,6 +341,30 @@ mod tests {
         assert!(
             err.to_string()
                 .contains("comparison_interval_secs must be 10-300"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_feed_metrics_interval_too_low_fails() {
+        let mut config = valid_config();
+        config.feed.metrics_log_interval_secs = 0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("metrics_log_interval_secs must be 1-60"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_feed_metrics_interval_too_high_fails() {
+        let mut config = valid_config();
+        config.feed.metrics_log_interval_secs = 100;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("metrics_log_interval_secs must be 1-60"),
             "unexpected error: {err}"
         );
     }

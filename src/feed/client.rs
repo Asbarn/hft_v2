@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::Instant;
 
 use anyhow::Result;
@@ -12,19 +13,22 @@ use crate::config::Config;
 use super::health::FeedHealthMonitor;
 use super::heartbeat::heartbeat_loop;
 use super::messages::WsMessage;
+use super::raw_log::RawMessageLogger;
+use super::ticker_state::TickerState;
+use super::trade_buffer::TradeBuffer;
 
 /// Maximum backoff between reconnection attempts.
 const MAX_BACKOFF_SECS: u64 = 30;
 /// Initial backoff between reconnection attempts.
 const INITIAL_BACKOFF_SECS: u64 = 1;
-/// Interval between periodic BookMetrics logging.
-const METRICS_LOG_INTERVAL_SECS: u64 = 5;
+/// Number of raw log messages between flushes.
+const RAW_LOG_FLUSH_INTERVAL: u64 = 1000;
 
 /// Run the WebSocket feed with automatic reconnection.
 ///
-/// Creates the BookMaintainer and FeedHealthMonitor, then enters the
-/// reconnection loop. The book and health state persist across reconnections
-/// (the exchange sends a fresh snapshot on each new subscription).
+/// Creates the BookMaintainer, FeedHealthMonitor, TradeBuffer, TickerState,
+/// and RawMessageLogger, then enters the reconnection loop. All state persists
+/// across reconnections (the exchange sends a fresh snapshot on each new subscription).
 ///
 /// Backoff resets after a successful connection that lasted more than 60 seconds.
 pub async fn run_feed(config: &Config) -> Result<()> {
@@ -36,6 +40,30 @@ pub async fn run_feed(config: &Config) -> Result<()> {
         config.book.comparison_interval_secs,
     );
     let mut health = FeedHealthMonitor::new(config.book.stale_threshold_secs);
+    let mut trade_buffer = TradeBuffer::new(1024);
+    let mut ticker_state = TickerState::new(&config.symbol.name);
+
+    // Create raw message logger (if enabled)
+    let mut raw_logger = if config.feed.raw_log_enabled {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let filename = format!("{}/feed_{}.bin", config.feed.raw_log_dir, ts);
+        match RawMessageLogger::new(Path::new(&filename)) {
+            Ok(logger) => {
+                tracing::info!(path = %filename, "Raw message logger initialized");
+                Some(logger)
+            }
+            Err(e) => {
+                tracing::error!(error = %e, path = %filename, "Failed to create raw message logger");
+                None
+            }
+        }
+    } else {
+        tracing::info!("Raw message logging disabled");
+        None
+    };
 
     let mut backoff_secs = INITIAL_BACKOFF_SECS;
     let mut attempt: u64 = 0;
@@ -50,7 +78,16 @@ pub async fn run_feed(config: &Config) -> Result<()> {
 
         let started = std::time::Instant::now();
 
-        match connect_and_run(config, &mut maintainer, &mut health).await {
+        match connect_and_run(
+            config,
+            &mut maintainer,
+            &mut health,
+            &mut trade_buffer,
+            &mut ticker_state,
+            &mut raw_logger,
+        )
+        .await
+        {
             Ok(()) => {
                 tracing::info!(attempt, "WebSocket connection closed cleanly, reconnecting");
             }
@@ -91,14 +128,17 @@ pub async fn run_feed(config: &Config) -> Result<()> {
     }
 }
 
-/// Connect to Bybit WebSocket, subscribe, and process messages until disconnect.
+/// Connect to Bybit WebSocket, subscribe to all topics, and process messages until disconnect.
 ///
-/// The BookMaintainer and FeedHealthMonitor are passed by mutable reference
-/// so they persist across reconnections.
+/// The BookMaintainer, FeedHealthMonitor, TradeBuffer, TickerState, and RawMessageLogger
+/// are passed by mutable reference so they persist across reconnections.
 async fn connect_and_run(
     config: &Config,
     maintainer: &mut BookMaintainer,
     health: &mut FeedHealthMonitor,
+    trade_buffer: &mut TradeBuffer,
+    ticker_state: &mut TickerState,
+    raw_logger: &mut Option<RawMessageLogger>,
 ) -> Result<()> {
     // 1. Connect
     let (ws_stream, response) = connect_async(&config.exchange.ws_public_url).await?;
@@ -110,36 +150,78 @@ async fn connect_and_run(
     // 2. Split into sink (write) and stream (read)
     let (mut sink, mut stream) = ws_stream.split();
 
-    // 3. Send subscription before handing sink to heartbeat
+    // 3. Send subscription for all three topics before handing sink to heartbeat
     let sub_msg = format!(
-        r#"{{"req_id":"sub_ob","op":"subscribe","args":["orderbook.50.{}"]}}"#,
-        config.symbol.name
+        r#"{{"req_id":"sub_all","op":"subscribe","args":["orderbook.50.{}","publicTrade.{}","tickers.{}"]}}"#,
+        config.symbol.name, config.symbol.name, config.symbol.name
     );
-    tracing::info!(symbol = %config.symbol.name, "Subscribing to orderbook.50");
+    tracing::info!(
+        symbol = %config.symbol.name,
+        "Subscribing to orderbook.50, publicTrade, tickers"
+    );
     sink.send(Message::text(sub_msg)).await?;
 
     // 4. Spawn heartbeat task (owns the sink exclusively)
     let heartbeat_handle = tokio::spawn(heartbeat_loop(sink));
 
-    // 5. Periodic timers
+    // 5. Precompute reciprocals for hot-path use
+    let tick_size_recip = config.symbol.tick_size_recip();
+    let lot_size_recip = config.symbol.lot_size_recip();
+
+    // 6. Periodic timers
     let mut last_metrics_log = Instant::now();
     let mut last_resnapshot_check = Instant::now();
+    let mut raw_log_counter: u64 = 0;
 
-    // 6. Process incoming messages
+    // 7. Process incoming messages
     while let Some(msg_result) = stream.next().await {
         match msg_result {
-            Ok(Message::Text(text)) => {
-                match serde_json::from_str::<WsMessage>(&text) {
-                    Ok(ws_msg) => handle_message(&ws_msg, maintainer, health),
+            Ok(Message::Text(ref text)) => {
+                // Log raw bytes before parsing
+                if let Some(logger) = raw_logger.as_mut() {
+                    let _ = logger.log_message(text.as_bytes());
+                    raw_log_counter += 1;
+                    if raw_log_counter.is_multiple_of(RAW_LOG_FLUSH_INTERVAL) {
+                        let _ = logger.flush();
+                    }
+                }
+
+                match serde_json::from_str::<WsMessage>(text) {
+                    Ok(ws_msg) => handle_message(
+                        &ws_msg,
+                        maintainer,
+                        health,
+                        trade_buffer,
+                        ticker_state,
+                        tick_size_recip,
+                        lot_size_recip,
+                    ),
                     Err(e) => {
                         tracing::warn!(error = %e, "Failed to parse WebSocket text message");
                     }
                 }
             }
-            Ok(Message::Binary(data)) => {
+            Ok(Message::Binary(ref data)) => {
+                // Log raw binary before parsing
+                if let Some(logger) = raw_logger.as_mut() {
+                    let _ = logger.log_message(data);
+                    raw_log_counter += 1;
+                    if raw_log_counter.is_multiple_of(RAW_LOG_FLUSH_INTERVAL) {
+                        let _ = logger.flush();
+                    }
+                }
+
                 // Bybit may send binary -- try parsing as JSON
-                if let Ok(ws_msg) = serde_json::from_slice::<WsMessage>(&data) {
-                    handle_message(&ws_msg, maintainer, health);
+                if let Ok(ws_msg) = serde_json::from_slice::<WsMessage>(data) {
+                    handle_message(
+                        &ws_msg,
+                        maintainer,
+                        health,
+                        trade_buffer,
+                        ticker_state,
+                        tick_size_recip,
+                        lot_size_recip,
+                    );
                 } else {
                     tracing::trace!(len = data.len(), "Received unparseable binary message");
                 }
@@ -171,7 +253,7 @@ async fn connect_and_run(
         }
 
         // Periodic: log BookMetrics at info level
-        if last_metrics_log.elapsed().as_secs() >= METRICS_LOG_INTERVAL_SECS {
+        if last_metrics_log.elapsed().as_secs() >= config.feed.metrics_log_interval_secs {
             if maintainer.is_book_ready()
                 && let Some(metrics) = BookMetrics::compute(maintainer.book())
             {
@@ -188,7 +270,12 @@ async fn connect_and_run(
         }
     }
 
-    // 7. Clean up: abort heartbeat when message loop exits
+    // 8. Flush raw logger before disconnect
+    if let Some(logger) = raw_logger.as_mut() {
+        let _ = logger.flush();
+    }
+
+    // 9. Clean up: abort heartbeat when message loop exits
     heartbeat_handle.abort();
     let _ = heartbeat_handle.await;
 
@@ -196,11 +283,16 @@ async fn connect_and_run(
 }
 
 /// Handle a parsed WebSocket message: dispatch orderbook data to BookMaintainer,
-/// record health updates, and log non-orderbook messages.
+/// trade data to TradeBuffer, ticker data to TickerState, and log non-data messages.
+#[allow(clippy::too_many_arguments)]
 fn handle_message(
     msg: &WsMessage,
     maintainer: &mut BookMaintainer,
     health: &mut FeedHealthMonitor,
+    trade_buffer: &mut TradeBuffer,
+    ticker_state: &mut TickerState,
+    tick_size_recip: f64,
+    lot_size_recip: f64,
 ) {
     if msg.is_sub_response() {
         let success = msg.success.unwrap_or(false);
@@ -248,6 +340,48 @@ fn handle_message(
 
             // Dispatch to BookMaintainer for snapshot/delta application
             maintainer.handle_orderbook_message(msg_type, &data, msg.ts.unwrap_or(0));
+
+            // Record health update (feed is alive)
+            health.record_update();
+        }
+    } else if msg.is_trade() {
+        if let Some(trades) = msg.as_trade_data() {
+            // Push trades into the ring buffer
+            trade_buffer.push_from_trade_data(&trades, tick_size_recip, lot_size_recip);
+
+            // Log the last trade at debug level
+            if let Some(last) = trades.last() {
+                tracing::debug!(
+                    price = %last.p,
+                    qty = %last.v,
+                    side = %last.side,
+                    trade_count = trades.len(),
+                    "Trade"
+                );
+            }
+
+            // Record health update (feed is alive)
+            health.record_update();
+        }
+    } else if msg.is_ticker() {
+        if let Some(data) = msg.as_ticker_data() {
+            // Merge ticker data into running state
+            ticker_state.update(&data);
+
+            // Log funding rate at info level when present
+            if data.funding_rate.is_some() {
+                tracing::info!(
+                    funding_rate = data.funding_rate.as_deref().unwrap_or(""),
+                    mark_price = data.mark_price.as_deref().unwrap_or(""),
+                    last_price = data.last_price.as_deref().unwrap_or(""),
+                    "Ticker update (funding rate)"
+                );
+            } else {
+                tracing::debug!(
+                    last_price = data.last_price.as_deref().unwrap_or(""),
+                    "Ticker delta"
+                );
+            }
 
             // Record health update (feed is alive)
             health.record_update();

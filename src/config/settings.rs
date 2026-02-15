@@ -10,6 +10,7 @@ pub struct Config {
     pub logging: LoggingConfig,
     pub execution: ExecutionConfig,
     pub book: BookConfig,
+    pub feed: FeedConfig,
 }
 
 /// Exchange connection settings.
@@ -44,6 +45,17 @@ pub struct BookConfig {
     pub stale_threshold_secs: u64,
     /// Interval in seconds between periodic REST snapshot comparisons (default: 30).
     pub comparison_interval_secs: u64,
+}
+
+/// Feed ingestion configuration.
+#[derive(Debug, Clone, Deserialize)]
+pub struct FeedConfig {
+    /// Whether to log raw WebSocket messages to binary file (default: true).
+    pub raw_log_enabled: bool,
+    /// Directory for raw message log files (default: "./data").
+    pub raw_log_dir: String,
+    /// Interval in seconds between periodic metrics logging (default: 5, range: 1-60).
+    pub metrics_log_interval_secs: u64,
 }
 
 /// Execution engine configuration.

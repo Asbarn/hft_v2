@@ -30,6 +30,14 @@ stale_threshold_secs = 5
 # REST snapshot comparison interval for drift detection (seconds, 10-300)
 comparison_interval_secs = 30
 
+[feed]
+# Enable raw WebSocket message binary logging for replay/debugging
+raw_log_enabled = true
+# Directory for raw message log files
+raw_log_dir = "./data"
+# Interval in seconds between periodic BookMetrics logging (1-60)
+metrics_log_interval_secs = 5
+
 [execution]
 # Position reconciliation interval (seconds, 10-300)
 reconciliation_interval_secs = 30
