@@ -1,1 +1,3 @@
-// Populated by Plan 01-02
+pub mod setup;
+
+pub use setup::init_logging;
