@@ -9,29 +9,29 @@ See: .planning/PROJECT.md (updated 2026-02-15)
 
 ## Current Position
 
-Phase: 1 of 6 (Foundation and Connectivity)
-Plan: 2 of 3 in current phase
-Status: Executing
-Last activity: 2026-02-15 -- Plan 01-02 complete: config, logging, build.rs
+Phase: 1 of 6 (Foundation and Connectivity) -- COMPLETE
+Plan: 3 of 3 in current phase
+Status: Phase Complete
+Last activity: 2026-02-15 -- Plan 01-03 complete: WebSocket feed, clock sync, main.rs wiring
 
-Progress: [██░░░░░░░░] 11%
+Progress: [██░░░░░░░░] 17%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 2
-- Average duration: 4 min
-- Total execution time: 0.1 hours
+- Total plans completed: 3
+- Average duration: 4.3 min
+- Total execution time: 0.2 hours
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| 01-foundation | 2/3 | 8 min | 4 min |
+| 01-foundation | 3/3 | 13 min | 4.3 min |
 
 **Recent Trend:**
-- Last 5 plans: 01-01 (6 min), 01-02 (2 min)
-- Trend: accelerating
+- Last 5 plans: 01-01 (6 min), 01-02 (2 min), 01-03 (5 min)
+- Trend: steady
 
 *Updated after each plan completion*
 
@@ -52,6 +52,11 @@ Recent decisions affecting current work:
 - [01-02]: Credentials fully optional (Option<String>) -- missing .env does not crash
 - [01-02]: init_logging returns Option<WorkerGuard> -- caller must hold it for non-blocking writer lifetime
 - [01-02]: log_startup_info takes has_api_key bool -- never logs actual API keys
+- [01-03]: Heartbeat task exclusively owns WebSocket sink; subscription sent before split (no Arc<Mutex> needed)
+- [01-03]: Clock sync uses timeNano field for millisecond precision (not timeSecond)
+- [01-03]: Delta messages at debug level, snapshots at info (prevents log flooding at 50+ msg/sec)
+- [01-03]: WsMessage is flat catch-all struct with Optional fields (simpler than tagged enum for Phase 1)
+- [01-03]: Backoff resets after connection lasts >60 seconds (distinguishes transient from stable connections)
 
 ### Pending Todos
 
@@ -66,5 +71,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-15
-Stopped at: Completed 01-02-PLAN.md (config, logging, build.rs). Next: 01-03 (WebSocket feed)
+Stopped at: Completed 01-03-PLAN.md (WebSocket feed, clock sync, main.rs). Phase 1 complete. Next: Phase 2 (Order Book)
 Resume file: None
