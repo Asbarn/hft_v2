@@ -4,6 +4,9 @@ use crate::core::types::{Price, Quantity};
 /// With tick_size=0.10, 10,000 levels covers $1,000 of price range per side.
 pub const BOOK_DEPTH: usize = 10_000;
 
+/// Sentinel value indicating no best bid or ask exists.
+const NO_BEST: usize = BOOK_DEPTH;
+
 /// Array-indexed L2 order book with O(1) price-to-index mapping.
 ///
 /// Bids: index 0 = ref_price, index N = ref_price - N ticks (decreasing price).
@@ -28,7 +31,21 @@ pub struct ArrayOrderBook {
 impl ArrayOrderBook {
     /// Create a new empty order book.
     pub fn new(tick_size: f64, lot_size: f64) -> Self {
-        todo!("implement new")
+        Self {
+            bids: [Quantity::ZERO; BOOK_DEPTH],
+            asks: [Quantity::ZERO; BOOK_DEPTH],
+            ref_price: Price::ZERO,
+            best_bid_offset: NO_BEST,
+            best_ask_offset: NO_BEST,
+            last_update_id: 0,
+            last_seq: 0,
+            last_update_ts: 0,
+            is_initialized: false,
+            tick_size_recip: 1.0 / tick_size,
+            lot_size_recip: 1.0 / lot_size,
+            tick_size,
+            lot_size,
+        }
     }
 
     /// Apply a full snapshot, replacing all existing state.
@@ -41,7 +58,56 @@ impl ArrayOrderBook {
         seq: u64,
         ts: u64,
     ) {
-        todo!("implement apply_snapshot")
+        // Zero both arrays
+        self.bids.fill(Quantity::ZERO);
+        self.asks.fill(Quantity::ZERO);
+
+        // Reset BBO sentinels
+        self.best_bid_offset = NO_BEST;
+        self.best_ask_offset = NO_BEST;
+
+        // Compute ref_price from the midpoint of best bid and best ask
+        // Best bid = first element of bids (highest), best ask = first element of asks (lowest)
+        if !bids.is_empty() && !asks.is_empty() {
+            let best_bid_ticks = self.parse_price(&bids[0][0]).as_ticks();
+            let best_ask_ticks = self.parse_price(&asks[0][0]).as_ticks();
+            // Use the best bid as ref_price (slightly below midpoint ensures bids
+            // map to small non-negative offsets and asks map to small positive offsets)
+            self.ref_price = Price::from_ticks((best_bid_ticks + best_ask_ticks) / 2);
+        } else if !bids.is_empty() {
+            self.ref_price = self.parse_price(&bids[0][0]);
+        } else if !asks.is_empty() {
+            self.ref_price = self.parse_price(&asks[0][0]);
+        }
+
+        // Populate bid levels
+        for entry in bids {
+            let price = self.parse_price(&entry[0]);
+            let qty = self.parse_qty(&entry[1]);
+            if let Some(idx) = self.price_to_bid_idx(price) {
+                self.bids[idx] = qty;
+                if qty.as_raw() > 0 && (self.best_bid_offset == NO_BEST || idx < self.best_bid_offset) {
+                    self.best_bid_offset = idx;
+                }
+            }
+        }
+
+        // Populate ask levels
+        for entry in asks {
+            let price = self.parse_price(&entry[0]);
+            let qty = self.parse_qty(&entry[1]);
+            if let Some(idx) = self.price_to_ask_idx(price) {
+                self.asks[idx] = qty;
+                if qty.as_raw() > 0 && (self.best_ask_offset == NO_BEST || idx < self.best_ask_offset) {
+                    self.best_ask_offset = idx;
+                }
+            }
+        }
+
+        self.last_update_id = update_id;
+        self.last_seq = seq;
+        self.last_update_ts = ts;
+        self.is_initialized = true;
     }
 
     /// Apply an incremental delta update.
@@ -55,100 +121,232 @@ impl ArrayOrderBook {
         seq: u64,
         ts: u64,
     ) {
-        todo!("implement apply_delta")
+        // Process bid updates
+        for entry in bids {
+            let price = self.parse_price(&entry[0]);
+            let qty = self.parse_qty(&entry[1]);
+            if let Some(idx) = self.price_to_bid_idx(price) {
+                self.bids[idx] = qty;
+                if qty.as_raw() > 0 {
+                    // New or updated bid -- check if it's a better price
+                    if self.best_bid_offset == NO_BEST || idx < self.best_bid_offset {
+                        self.best_bid_offset = idx;
+                    }
+                } else if idx == self.best_bid_offset {
+                    // Cleared the best bid -- scan to find new best
+                    self.scan_best_bid();
+                }
+            }
+        }
+
+        // Process ask updates
+        for entry in asks {
+            let price = self.parse_price(&entry[0]);
+            let qty = self.parse_qty(&entry[1]);
+            if let Some(idx) = self.price_to_ask_idx(price) {
+                self.asks[idx] = qty;
+                if qty.as_raw() > 0 {
+                    // New or updated ask -- check if it's a better price
+                    if self.best_ask_offset == NO_BEST || idx < self.best_ask_offset {
+                        self.best_ask_offset = idx;
+                    }
+                } else if idx == self.best_ask_offset {
+                    // Cleared the best ask -- scan to find new best
+                    self.scan_best_ask();
+                }
+            }
+        }
+
+        self.last_update_id = update_id;
+        self.last_seq = seq;
+        self.last_update_ts = ts;
     }
 
     /// Get the best bid price, or None if no bids exist.
+    #[inline]
     pub fn best_bid(&self) -> Option<Price> {
-        todo!("implement best_bid")
+        if self.best_bid_offset < NO_BEST {
+            Some(self.bid_idx_to_price(self.best_bid_offset))
+        } else {
+            None
+        }
     }
 
     /// Get the best ask price, or None if no asks exist.
+    #[inline]
     pub fn best_ask(&self) -> Option<Price> {
-        todo!("implement best_ask")
+        if self.best_ask_offset < NO_BEST {
+            Some(self.ask_idx_to_price(self.best_ask_offset))
+        } else {
+            None
+        }
     }
 
     /// Get the quantity at the best bid level.
+    #[inline]
     pub fn best_bid_qty(&self) -> Quantity {
-        todo!("implement best_bid_qty")
+        if self.best_bid_offset < NO_BEST {
+            self.bids[self.best_bid_offset]
+        } else {
+            Quantity::ZERO
+        }
     }
 
     /// Get the quantity at the best ask level.
+    #[inline]
     pub fn best_ask_qty(&self) -> Quantity {
-        todo!("implement best_ask_qty")
+        if self.best_ask_offset < NO_BEST {
+            self.asks[self.best_ask_offset]
+        } else {
+            Quantity::ZERO
+        }
     }
 
     /// Get the quantity at a specific bid price level.
+    #[inline]
     pub fn qty_at_bid(&self, price: Price) -> Quantity {
-        todo!("implement qty_at_bid")
+        match self.price_to_bid_idx(price) {
+            Some(idx) => self.bids[idx],
+            None => Quantity::ZERO,
+        }
     }
 
     /// Get the quantity at a specific ask price level.
+    #[inline]
     pub fn qty_at_ask(&self, price: Price) -> Quantity {
-        todo!("implement qty_at_ask")
+        match self.price_to_ask_idx(price) {
+            Some(idx) => self.asks[idx],
+            None => Quantity::ZERO,
+        }
     }
 
     /// Whether the book has been initialized with at least one snapshot.
+    #[inline]
     pub fn is_initialized(&self) -> bool {
-        todo!("implement is_initialized")
+        self.is_initialized
     }
 
     /// Last update ID (Bybit `u` field).
+    #[inline]
     pub fn last_update_id(&self) -> u64 {
-        todo!("implement last_update_id")
+        self.last_update_id
     }
 
     /// Last sequence number (Bybit `seq` field).
+    #[inline]
     pub fn last_seq(&self) -> u64 {
-        todo!("implement last_seq")
+        self.last_seq
     }
 
     /// Last update timestamp.
+    #[inline]
     pub fn last_update_ts(&self) -> u64 {
-        todo!("implement last_update_ts")
+        self.last_update_ts
+    }
+
+    /// Configured tick size.
+    #[inline]
+    pub fn tick_size(&self) -> f64 {
+        self.tick_size
+    }
+
+    /// Configured lot size.
+    #[inline]
+    pub fn lot_size(&self) -> f64 {
+        self.lot_size
     }
 
     /// Clear the book, resetting to uninitialized state.
     pub fn clear(&mut self) {
-        todo!("implement clear")
+        self.bids.fill(Quantity::ZERO);
+        self.asks.fill(Quantity::ZERO);
+        self.ref_price = Price::ZERO;
+        self.best_bid_offset = NO_BEST;
+        self.best_ask_offset = NO_BEST;
+        self.last_update_id = 0;
+        self.last_seq = 0;
+        self.last_update_ts = 0;
+        self.is_initialized = false;
     }
 
     // -- Internal helpers --
 
+    /// Parse a price string to Price using the configured tick_size_recip.
+    #[inline]
+    fn parse_price(&self, s: &str) -> Price {
+        Price::from_str(s, self.tick_size_recip)
+    }
+
+    /// Parse a quantity string to Quantity using the configured lot_size_recip.
+    #[inline]
+    fn parse_qty(&self, s: &str) -> Quantity {
+        let qty: f64 = s.parse().expect("invalid quantity string");
+        Quantity::from_f64(qty, self.lot_size_recip)
+    }
+
     /// Convert a price to bid array index.
     /// bid_index = ref_price_ticks - price_ticks
+    /// Valid when offset is in [0, BOOK_DEPTH).
     #[inline(always)]
     fn price_to_bid_idx(&self, price: Price) -> Option<usize> {
-        todo!("implement price_to_bid_idx")
+        let offset = self.ref_price.as_ticks() - price.as_ticks();
+        if offset >= 0 && (offset as usize) < BOOK_DEPTH {
+            Some(offset as usize)
+        } else {
+            None
+        }
     }
 
     /// Convert a price to ask array index.
     /// ask_index = price_ticks - ref_price_ticks
+    /// Valid when offset is in [0, BOOK_DEPTH).
     #[inline(always)]
     fn price_to_ask_idx(&self, price: Price) -> Option<usize> {
-        todo!("implement price_to_ask_idx")
+        let offset = price.as_ticks() - self.ref_price.as_ticks();
+        if offset >= 0 && (offset as usize) < BOOK_DEPTH {
+            Some(offset as usize)
+        } else {
+            None
+        }
     }
 
     /// Convert a bid array index back to a price.
     #[inline(always)]
     fn bid_idx_to_price(&self, idx: usize) -> Price {
-        todo!("implement bid_idx_to_price")
+        Price::from_ticks(self.ref_price.as_ticks() - idx as i64)
     }
 
     /// Convert an ask array index back to a price.
     #[inline(always)]
     fn ask_idx_to_price(&self, idx: usize) -> Price {
-        todo!("implement ask_idx_to_price")
+        Price::from_ticks(self.ref_price.as_ticks() + idx as i64)
     }
 
     /// Scan forward from current best_bid_offset to find the next non-zero bid.
+    /// Starts scanning from best_bid_offset + 1 (the cleared level is at best_bid_offset).
     fn scan_best_bid(&mut self) {
-        todo!("implement scan_best_bid")
+        let start = self.best_bid_offset + 1;
+        for idx in start..BOOK_DEPTH {
+            if self.bids[idx].as_raw() > 0 {
+                self.best_bid_offset = idx;
+                return;
+            }
+        }
+        // No bids found
+        self.best_bid_offset = NO_BEST;
     }
 
     /// Scan forward from current best_ask_offset to find the next non-zero ask.
     fn scan_best_ask(&mut self) {
-        todo!("implement scan_best_ask")
+        let start = self.best_ask_offset + 1;
+        for idx in start..BOOK_DEPTH {
+            if self.asks[idx].as_raw() > 0 {
+                self.best_ask_offset = idx;
+                return;
+            }
+        }
+        // No asks found
+        self.best_ask_offset = NO_BEST;
     }
 }
 
@@ -159,7 +357,6 @@ mod tests {
     // Helper: tick_size=0.10, lot_size=0.001
     const TICK_SIZE: f64 = 0.10;
     const LOT_SIZE: f64 = 0.001;
-    const TICK_SIZE_RECIP: f64 = 10.0;
     const LOT_SIZE_RECIP: f64 = 1000.0;
 
     fn make_book() -> ArrayOrderBook {
@@ -292,65 +489,35 @@ mod tests {
 
     #[test]
     fn test_apply_delta_add_new_level() {
-        let mut book = make_book();
-        let (bids, asks) = five_level_snapshot();
-        book.apply_snapshot(&bids, &asks, 1, 100, 1000);
-
-        // Delta: add a new better bid at 100.10 (higher than previous best 100.00)
-        // Note: in a real market this would cross the spread, but for testing purposes it's valid.
-        // Actually, let's use a more realistic scenario: add a bid at 100.00 is already
-        // best bid. But the test name says "add new better bid". The bid side goes UP
-        // towards the ask side. We need the ref_price to support it.
-        // With ref_price near 1000 ticks, bid at 100.00 is idx=0 from ref.
-        // A bid at 100.10 would be idx=-1 which is out of range for the bid array.
-        // But with ref_price = 1000 (i.e. 100.00), a bid at 100.10 would be
-        // ref - price = 1000 - 1001 = -1, which is invalid for the bid array.
-        //
-        // So ref_price is set from the midpoint of best_bid and best_ask of the first snapshot.
-        // best_bid=1000 ticks, best_ask=1001 ticks, mid=(1000+1001)/2=1000 ticks (truncated).
-        // ref_price_ticks = 1000.
-        //
-        // A new better bid cannot exceed the ref_price on the bid side. But we could get a
-        // bid right at ref_price (idx=0). Actually 100.00 is already at ref_price idx=0.
-        //
-        // Let me reconsider: if ref_price is set to the midpoint rounded down: 1000 ticks.
-        // Bid at 100.00 = 1000 ticks -> bid_idx = 1000 - 1000 = 0. That's the best bid.
-        //
-        // For a "new better bid", we could have a snapshot without 100.00 initially,
-        // then add 100.00 via delta. Let me restructure the test:
-
-        // Actually, simpler: remove the best bid first, then add a new one at a higher price.
-        // Or: start with a snapshot where best bid is 99.90, then add 100.00 via delta.
-
-        // Let's use a different snapshot for this test: best bid starts at 99.90.
-        let bids2 = vec![
+        // Start with a snapshot where best bid is 99.90 (not 100.00)
+        let bids = vec![
             level("99.90", "2.000"),
             level("99.80", "3.000"),
             level("99.70", "4.000"),
         ];
-        let asks2 = vec![
+        let asks = vec![
             level("100.10", "1.500"),
             level("100.20", "2.500"),
         ];
-        let mut book2 = make_book();
-        book2.apply_snapshot(&bids2, &asks2, 1, 100, 1000);
+        let mut book = make_book();
+        book.apply_snapshot(&bids, &asks, 1, 100, 1000);
         assert_eq!(
-            book2.best_bid().unwrap(),
+            book.best_bid().unwrap(),
             Price::from_f64(99.90, TICK_SIZE)
         );
 
         // Delta: add a new better bid at 100.00
         let delta_bids = vec![level("100.00", "5.000")];
         let delta_asks: Vec<[String; 2]> = vec![];
-        book2.apply_delta(&delta_bids, &delta_asks, 2, 101, 1001);
+        book.apply_delta(&delta_bids, &delta_asks, 2, 101, 1001);
 
         // Best bid should now be 100.00
         assert_eq!(
-            book2.best_bid().unwrap(),
+            book.best_bid().unwrap(),
             Price::from_f64(100.00, TICK_SIZE)
         );
         assert_eq!(
-            book2.best_bid_qty(),
+            book.best_bid_qty(),
             Quantity::from_f64(5.000, LOT_SIZE_RECIP)
         );
     }

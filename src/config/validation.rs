@@ -45,13 +45,36 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
         "logging.level must not be empty"
     );
 
+    // Execution validation
+    ensure!(
+        config.execution.reconciliation_interval_secs >= 10
+            && config.execution.reconciliation_interval_secs <= 300,
+        "execution.reconciliation_interval_secs must be 10-300, got {}",
+        config.execution.reconciliation_interval_secs
+    );
+    ensure!(
+        config.execution.create_rate_limit >= 1 && config.execution.create_rate_limit <= 100,
+        "execution.create_rate_limit must be 1-100, got {}",
+        config.execution.create_rate_limit
+    );
+    ensure!(
+        config.execution.amend_rate_limit >= 1 && config.execution.amend_rate_limit <= 100,
+        "execution.amend_rate_limit must be 1-100, got {}",
+        config.execution.amend_rate_limit
+    );
+    ensure!(
+        config.execution.cancel_rate_limit >= 1 && config.execution.cancel_rate_limit <= 100,
+        "execution.cancel_rate_limit must be 1-100, got {}",
+        config.execution.cancel_rate_limit
+    );
+
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::settings::{ExchangeConfig, LoggingConfig, SymbolConfig};
+    use crate::config::settings::{ExchangeConfig, ExecutionConfig, LoggingConfig, SymbolConfig};
 
     fn valid_config() -> Config {
         Config {
@@ -70,6 +93,12 @@ mod tests {
                 level: "info,hft_v2=debug".to_string(),
                 json_file: false,
                 log_dir: "./logs".to_string(),
+            },
+            execution: ExecutionConfig {
+                reconciliation_interval_secs: 30,
+                create_rate_limit: 10,
+                amend_rate_limit: 10,
+                cancel_rate_limit: 20,
             },
         }
     }
@@ -166,6 +195,8 @@ mod tests {
         assert_eq!(config.symbol.name, "BTCUSDT");
         assert!((config.symbol.tick_size - 0.10).abs() < f64::EPSILON);
         assert!((config.symbol.lot_size - 0.001).abs() < f64::EPSILON);
+        assert_eq!(config.execution.reconciliation_interval_secs, 30);
+        assert_eq!(config.execution.create_rate_limit, 10);
     }
 
     #[test]
@@ -178,5 +209,53 @@ mod tests {
     fn test_lot_size_recip() {
         let config = valid_config();
         assert!((config.symbol.lot_size_recip() - 1000.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn test_reconciliation_interval_too_low_fails() {
+        let mut config = valid_config();
+        config.execution.reconciliation_interval_secs = 5;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("reconciliation_interval_secs must be 10-300"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_reconciliation_interval_too_high_fails() {
+        let mut config = valid_config();
+        config.execution.reconciliation_interval_secs = 500;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("reconciliation_interval_secs must be 10-300"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_create_rate_limit_zero_fails() {
+        let mut config = valid_config();
+        config.execution.create_rate_limit = 0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("create_rate_limit must be 1-100"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_cancel_rate_limit_too_high_fails() {
+        let mut config = valid_config();
+        config.execution.cancel_rate_limit = 200;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("cancel_rate_limit must be 1-100"),
+            "unexpected error: {err}"
+        );
     }
 }

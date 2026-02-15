@@ -3,7 +3,7 @@ use super::book::ArrayOrderBook;
 
 /// Computed metrics from the current order book state.
 pub struct BookMetrics {
-    /// Mid-price: average of best bid and best ask in ticks.
+    /// Mid-price: average of best bid and best ask in ticks (truncated integer division).
     pub mid_price: Price,
     /// Microprice: quantity-weighted mid-price in tick-space (f64 for sub-tick precision).
     /// Weighted by opposite-side quantities:
@@ -19,18 +19,53 @@ impl BookMetrics {
     /// Compute metrics from the current book state.
     /// Returns None if the book is not initialized or has no BBO.
     pub fn compute(book: &ArrayOrderBook) -> Option<Self> {
-        todo!("implement BookMetrics::compute")
+        if !book.is_initialized() {
+            return None;
+        }
+
+        let best_bid = book.best_bid()?;
+        let best_ask = book.best_ask()?;
+        let bid_qty = book.best_bid_qty().as_raw() as f64;
+        let ask_qty = book.best_ask_qty().as_raw() as f64;
+
+        // Mid-price: integer average of best bid and best ask ticks
+        let mid_ticks = (best_bid.as_ticks() + best_ask.as_ticks()) / 2;
+        let mid_price = Price::from_ticks(mid_ticks);
+
+        // Microprice: weighted by opposite-side quantities (in tick-space)
+        let total_qty = bid_qty + ask_qty;
+        let microprice = if total_qty > 0.0 {
+            (best_bid.as_ticks() as f64 * ask_qty
+                + best_ask.as_ticks() as f64 * bid_qty)
+                / total_qty
+        } else {
+            mid_ticks as f64
+        };
+
+        // Spread: best_ask - best_bid in ticks
+        let spread_ticks = best_ask.as_ticks() - best_bid.as_ticks();
+
+        // Imbalance: (bid_qty - ask_qty) / (bid_qty + ask_qty)
+        let imbalance = if total_qty > 0.0 {
+            (bid_qty - ask_qty) / total_qty
+        } else {
+            0.0
+        };
+
+        Some(BookMetrics {
+            mid_price,
+            microprice,
+            spread_ticks,
+            imbalance,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::types::{Price, Quantity};
-
     const TICK_SIZE: f64 = 0.10;
     const LOT_SIZE: f64 = 0.001;
-    const LOT_SIZE_RECIP: f64 = 1000.0;
 
     fn level(price: &str, qty: &str) -> [String; 2] {
         [price.to_string(), qty.to_string()]
@@ -54,11 +89,9 @@ mod tests {
     fn test_mid_price() {
         // best_bid = 100.00 (1000 ticks), best_ask = 100.10 (1001 ticks)
         // mid_price = (1000 + 1001) / 2 = 1000 ticks (integer division)
-        // That corresponds to 100.00. Mid-price in tick-space truncates to 1000.
         let book = book_with_bbo("100.00", "1.000", "100.10", "1.000");
         let metrics = BookMetrics::compute(&book).expect("should compute metrics");
 
-        // Mid ticks = (1000 + 1001) / 2 = 1000 (integer division truncates)
         assert_eq!(metrics.mid_price, Price::from_ticks(1000));
     }
 
@@ -68,7 +101,6 @@ mod tests {
         // best_ask = 100.10 (1001 ticks), qty = 5.000 (5000 lots)
         // microprice = (bid_ticks * ask_qty + ask_ticks * bid_qty) / (bid_qty + ask_qty)
         //            = (1000 * 5000 + 1001 * 10000) / (10000 + 5000)
-        //            = (5_000_000 + 10_010_000) / 15_000
         //            = 15_010_000 / 15_000
         //            = 1000.6667
         let book = book_with_bbo("100.00", "10.000", "100.10", "5.000");

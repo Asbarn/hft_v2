@@ -23,3 +23,11 @@ level = "info,hft_v2=debug"
 json_file = false
 # Directory for log files
 log_dir = "./logs"
+
+[execution]
+# Position reconciliation interval (seconds, 10-300)
+reconciliation_interval_secs = 30
+# Rate limits (requests per second, before 80% safety margin)
+create_rate_limit = 10
+amend_rate_limit = 10
+cancel_rate_limit = 20

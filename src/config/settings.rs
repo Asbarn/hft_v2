@@ -8,6 +8,7 @@ pub struct Config {
     pub exchange: ExchangeConfig,
     pub symbol: SymbolConfig,
     pub logging: LoggingConfig,
+    pub execution: ExecutionConfig,
 }
 
 /// Exchange connection settings.
@@ -33,6 +34,19 @@ pub struct LoggingConfig {
     pub level: String,
     pub json_file: bool,
     pub log_dir: String,
+}
+
+/// Execution engine configuration.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ExecutionConfig {
+    /// Interval in seconds between position reconciliation checks (default: 30).
+    pub reconciliation_interval_secs: u64,
+    /// Maximum order create requests per second (exchange limit, before safety margin).
+    pub create_rate_limit: usize,
+    /// Maximum order amend requests per second.
+    pub amend_rate_limit: usize,
+    /// Maximum order cancel requests per second.
+    pub cancel_rate_limit: usize,
 }
 
 impl Config {
