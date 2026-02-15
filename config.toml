@@ -54,3 +54,21 @@ order_qty_lots = 1
 max_position_lots = 100
 skew_factor = 0.5
 tick_interval_ms = 100
+
+[risk]
+# Cross-strategy aggregate max position (lots)
+aggregate_max_position_lots = 100
+# Max daily loss in ticks (tracked as integer to avoid f64 drift; convert to USD for display)
+max_daily_loss_ticks = 10000
+# Fat-finger guard: max single order size (lots)
+max_order_size_lots = 10
+# Fat-finger guard: max price deviation from mid (ticks)
+max_price_deviation_ticks = 100
+# Price velocity circuit breaker: sample window size
+price_velocity_window = 50
+# Price velocity circuit breaker: sigma threshold
+price_velocity_sigma = 5.0
+
+[observability]
+# Interval between periodic stats output (seconds, 1-60)
+stats_interval_secs = 5

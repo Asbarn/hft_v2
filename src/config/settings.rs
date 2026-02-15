@@ -12,6 +12,8 @@ pub struct Config {
     pub book: BookConfig,
     pub feed: FeedConfig,
     pub strategy: StrategyConfig,
+    pub risk: RiskConfig,
+    pub observability: ObservabilityConfig,
 }
 
 /// Strategy configuration for the quoting engine.
@@ -33,6 +35,34 @@ pub struct StrategyConfig {
     pub skew_factor: f64,
     /// Strategy tick rate in milliseconds. How often the strategy recomputes quotes.
     pub tick_interval_ms: u64,
+}
+
+/// Risk management configuration.
+///
+/// Defines pre-trade gates and circuit breaker thresholds. Daily loss is tracked
+/// in ticks (integer arithmetic) to avoid f64 drift; convert to/from USD only for display.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RiskConfig {
+    /// Cross-strategy aggregate maximum absolute position in lots.
+    pub aggregate_max_position_lots: i64,
+    /// Maximum daily loss in ticks before kill switch triggers.
+    /// Tracked in ticks (not USD) to avoid floating-point drift.
+    pub max_daily_loss_ticks: i64,
+    /// Fat-finger guard: maximum single order size in lots.
+    pub max_order_size_lots: u64,
+    /// Fat-finger guard: maximum price deviation from mid-price in ticks.
+    pub max_price_deviation_ticks: i64,
+    /// Number of price samples for the price velocity circuit breaker window.
+    pub price_velocity_window: usize,
+    /// Sigma threshold for the price velocity circuit breaker.
+    pub price_velocity_sigma: f64,
+}
+
+/// Observability configuration for stats output.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ObservabilityConfig {
+    /// Interval in seconds between periodic stats output (1-60).
+    pub stats_interval_secs: u64,
 }
 
 /// Exchange connection settings.

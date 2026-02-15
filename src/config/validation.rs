@@ -92,13 +92,95 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
         config.execution.cancel_rate_limit
     );
 
+    // Strategy validation
+    ensure!(
+        config.strategy.strategy_type == "fixed_spread",
+        "strategy.strategy_type must be \"fixed_spread\", got \"{}\"",
+        config.strategy.strategy_type
+    );
+    ensure!(
+        config.strategy.half_spread_ticks > 0,
+        "strategy.half_spread_ticks must be > 0, got {}",
+        config.strategy.half_spread_ticks
+    );
+    ensure!(
+        config.strategy.min_spread_ticks > 0
+            && config.strategy.min_spread_ticks <= 2 * config.strategy.half_spread_ticks,
+        "strategy.min_spread_ticks must be > 0 and <= 2 * half_spread_ticks ({}), got {}",
+        2 * config.strategy.half_spread_ticks,
+        config.strategy.min_spread_ticks
+    );
+    ensure!(
+        config.strategy.order_qty_lots > 0,
+        "strategy.order_qty_lots must be > 0, got {}",
+        config.strategy.order_qty_lots
+    );
+    ensure!(
+        config.strategy.max_position_lots > 0,
+        "strategy.max_position_lots must be > 0, got {}",
+        config.strategy.max_position_lots
+    );
+    ensure!(
+        config.strategy.skew_factor >= 0.0 && config.strategy.skew_factor <= 1.0,
+        "strategy.skew_factor must be in [0.0, 1.0], got {}",
+        config.strategy.skew_factor
+    );
+    ensure!(
+        config.strategy.tick_interval_ms >= 50 && config.strategy.tick_interval_ms <= 1000,
+        "strategy.tick_interval_ms must be 50-1000, got {}",
+        config.strategy.tick_interval_ms
+    );
+
+    // Risk validation
+    ensure!(
+        config.risk.aggregate_max_position_lots > 0,
+        "risk.aggregate_max_position_lots must be > 0, got {}",
+        config.risk.aggregate_max_position_lots
+    );
+    ensure!(
+        config.risk.max_daily_loss_ticks > 0,
+        "risk.max_daily_loss_ticks must be > 0, got {}",
+        config.risk.max_daily_loss_ticks
+    );
+    ensure!(
+        config.risk.max_order_size_lots > 0,
+        "risk.max_order_size_lots must be > 0, got {}",
+        config.risk.max_order_size_lots
+    );
+    ensure!(
+        config.risk.max_price_deviation_ticks > 0,
+        "risk.max_price_deviation_ticks must be > 0, got {}",
+        config.risk.max_price_deviation_ticks
+    );
+    ensure!(
+        config.risk.price_velocity_window >= 10 && config.risk.price_velocity_window <= 1000,
+        "risk.price_velocity_window must be 10-1000, got {}",
+        config.risk.price_velocity_window
+    );
+    ensure!(
+        config.risk.price_velocity_sigma >= 1.0 && config.risk.price_velocity_sigma <= 20.0,
+        "risk.price_velocity_sigma must be 1.0-20.0, got {}",
+        config.risk.price_velocity_sigma
+    );
+
+    // Observability validation
+    ensure!(
+        config.observability.stats_interval_secs >= 1
+            && config.observability.stats_interval_secs <= 60,
+        "observability.stats_interval_secs must be 1-60, got {}",
+        config.observability.stats_interval_secs
+    );
+
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::settings::{BookConfig, ExchangeConfig, ExecutionConfig, FeedConfig, LoggingConfig, StrategyConfig, SymbolConfig};
+    use crate::config::settings::{
+        BookConfig, ExchangeConfig, ExecutionConfig, FeedConfig, LoggingConfig,
+        ObservabilityConfig, RiskConfig, StrategyConfig, SymbolConfig,
+    };
 
     fn valid_config() -> Config {
         Config {
@@ -141,6 +223,17 @@ mod tests {
                 max_position_lots: 100,
                 skew_factor: 0.5,
                 tick_interval_ms: 100,
+            },
+            risk: RiskConfig {
+                aggregate_max_position_lots: 100,
+                max_daily_loss_ticks: 10000,
+                max_order_size_lots: 10,
+                max_price_deviation_ticks: 100,
+                price_velocity_window: 50,
+                price_velocity_sigma: 5.0,
+            },
+            observability: ObservabilityConfig {
+                stats_interval_secs: 5,
             },
         }
     }
@@ -244,6 +337,23 @@ mod tests {
         assert!(config.feed.raw_log_enabled);
         assert_eq!(config.feed.raw_log_dir, "./data");
         assert_eq!(config.feed.metrics_log_interval_secs, 5);
+        // Strategy section
+        assert_eq!(config.strategy.strategy_type, "fixed_spread");
+        assert_eq!(config.strategy.half_spread_ticks, 5);
+        assert_eq!(config.strategy.min_spread_ticks, 3);
+        assert_eq!(config.strategy.order_qty_lots, 1);
+        assert_eq!(config.strategy.max_position_lots, 100);
+        assert!((config.strategy.skew_factor - 0.5).abs() < f64::EPSILON);
+        assert_eq!(config.strategy.tick_interval_ms, 100);
+        // Risk section
+        assert_eq!(config.risk.aggregate_max_position_lots, 100);
+        assert_eq!(config.risk.max_daily_loss_ticks, 10000);
+        assert_eq!(config.risk.max_order_size_lots, 10);
+        assert_eq!(config.risk.max_price_deviation_ticks, 100);
+        assert_eq!(config.risk.price_velocity_window, 50);
+        assert!((config.risk.price_velocity_sigma - 5.0).abs() < f64::EPSILON);
+        // Observability section
+        assert_eq!(config.observability.stats_interval_secs, 5);
     }
 
     #[test]
@@ -374,6 +484,253 @@ mod tests {
         assert!(
             err.to_string()
                 .contains("metrics_log_interval_secs must be 1-60"),
+            "unexpected error: {err}"
+        );
+    }
+
+    // --- Strategy validation tests ---
+
+    #[test]
+    fn test_invalid_strategy_type_fails() {
+        let mut config = valid_config();
+        config.strategy.strategy_type = "unknown".to_string();
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("strategy_type must be \"fixed_spread\""),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_half_spread_ticks_zero_fails() {
+        let mut config = valid_config();
+        config.strategy.half_spread_ticks = 0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("half_spread_ticks must be > 0"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_min_spread_ticks_zero_fails() {
+        let mut config = valid_config();
+        config.strategy.min_spread_ticks = 0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("min_spread_ticks must be > 0"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_min_spread_ticks_exceeds_double_half_spread_fails() {
+        let mut config = valid_config();
+        config.strategy.half_spread_ticks = 5;
+        config.strategy.min_spread_ticks = 11; // > 2 * 5 = 10
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("min_spread_ticks must be > 0 and <= 2 * half_spread_ticks"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_order_qty_lots_zero_fails() {
+        let mut config = valid_config();
+        config.strategy.order_qty_lots = 0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("order_qty_lots must be > 0"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_max_position_lots_zero_fails() {
+        let mut config = valid_config();
+        config.strategy.max_position_lots = 0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("max_position_lots must be > 0"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_skew_factor_negative_fails() {
+        let mut config = valid_config();
+        config.strategy.skew_factor = -0.1;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("skew_factor must be in [0.0, 1.0]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_skew_factor_above_one_fails() {
+        let mut config = valid_config();
+        config.strategy.skew_factor = 1.1;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("skew_factor must be in [0.0, 1.0]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_tick_interval_ms_too_low_fails() {
+        let mut config = valid_config();
+        config.strategy.tick_interval_ms = 10;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("tick_interval_ms must be 50-1000"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_tick_interval_ms_too_high_fails() {
+        let mut config = valid_config();
+        config.strategy.tick_interval_ms = 2000;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("tick_interval_ms must be 50-1000"),
+            "unexpected error: {err}"
+        );
+    }
+
+    // --- Risk validation tests ---
+
+    #[test]
+    fn test_aggregate_max_position_lots_zero_fails() {
+        let mut config = valid_config();
+        config.risk.aggregate_max_position_lots = 0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("aggregate_max_position_lots must be > 0"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_max_daily_loss_ticks_zero_fails() {
+        let mut config = valid_config();
+        config.risk.max_daily_loss_ticks = 0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("max_daily_loss_ticks must be > 0"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_max_order_size_lots_zero_fails() {
+        let mut config = valid_config();
+        config.risk.max_order_size_lots = 0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("max_order_size_lots must be > 0"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_max_price_deviation_ticks_zero_fails() {
+        let mut config = valid_config();
+        config.risk.max_price_deviation_ticks = 0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("max_price_deviation_ticks must be > 0"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_price_velocity_window_too_low_fails() {
+        let mut config = valid_config();
+        config.risk.price_velocity_window = 5;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("price_velocity_window must be 10-1000"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_price_velocity_window_too_high_fails() {
+        let mut config = valid_config();
+        config.risk.price_velocity_window = 2000;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("price_velocity_window must be 10-1000"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_price_velocity_sigma_too_low_fails() {
+        let mut config = valid_config();
+        config.risk.price_velocity_sigma = 0.5;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("price_velocity_sigma must be 1.0-20.0"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_price_velocity_sigma_too_high_fails() {
+        let mut config = valid_config();
+        config.risk.price_velocity_sigma = 25.0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("price_velocity_sigma must be 1.0-20.0"),
+            "unexpected error: {err}"
+        );
+    }
+
+    // --- Observability validation tests ---
+
+    #[test]
+    fn test_stats_interval_secs_too_low_fails() {
+        let mut config = valid_config();
+        config.observability.stats_interval_secs = 0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("stats_interval_secs must be 1-60"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_stats_interval_secs_too_high_fails() {
+        let mut config = valid_config();
+        config.observability.stats_interval_secs = 100;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("stats_interval_secs must be 1-60"),
             "unexpected error: {err}"
         );
     }
