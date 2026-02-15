@@ -66,12 +66,12 @@ Plans:
   3. Orders cancel on the appropriate side when hard position limits are reached
   4. The kill switch fires (cancels all orders) when triggered by SIGINT, max drawdown, or stale data -- and the engine shuts down cleanly
   5. Periodic stdout output shows current position, unrealized P&L, spread, and quote prices every few seconds
-**Plans**: TBD
+**Plans**: 3 plans in 3 waves (sequential)
 
 Plans:
-- [ ] 03-01: Fixed-spread quoting strategy with inventory skew and quote refresh logic
-- [ ] 03-02: Risk management layer (position limits, daily loss, fat-finger, kill switch)
-- [ ] 03-03: Strategy-to-execution wiring and live quoting on Demo Trading
+- [ ] 03-01-PLAN.md -- Fixed-spread quoting strategy with inventory skew, Strategy enum, and config extensions (Wave 1)
+- [ ] 03-02-PLAN.md -- Risk management layer: pre-trade gate, kill switch, price velocity, daily loss (Wave 2)
+- [ ] 03-03-PLAN.md -- QuoteManager, private WebSocket, strategy event loop, and live Demo Trading (Wave 3)
 
 ### Phase 4: Paper Trading Engine and Signal Infrastructure
 **Goal**: The engine runs against live data in paper-trading mode with queue-based fill simulation, and all signals (microprice, OFI, volatility, book signals) are computed per tick
