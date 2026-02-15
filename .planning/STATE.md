@@ -5,33 +5,34 @@
 See: .planning/PROJECT.md (updated 2026-02-15)
 
 **Core value:** The shared signal infrastructure computed once per tick and consumed by all strategies must be correct, fast, and zero-allocation -- everything else builds on this foundation
-**Current focus:** Phase 1 - Foundation and Connectivity
+**Current focus:** Phase 2 - Order Book and Basic Execution
 
 ## Current Position
 
-Phase: 1 of 6 (Foundation and Connectivity) -- COMPLETE
-Plan: 3 of 3 in current phase
-Status: Phase Complete
-Last activity: 2026-02-15 -- Plan 01-03 complete: WebSocket feed, clock sync, main.rs wiring
+Phase: 2 of 6 (Order Book and Basic Execution)
+Plan: 1 of 4 in current phase
+Status: In Progress
+Last activity: 2026-02-15 -- Plan 02-01 complete: ArrayOrderBook, BookMetrics, tick_size fix
 
-Progress: [██░░░░░░░░] 17%
+Progress: [███░░░░░░░] 22%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 3
-- Average duration: 4.3 min
-- Total execution time: 0.2 hours
+- Total plans completed: 4
+- Average duration: 6.5 min
+- Total execution time: 0.4 hours
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 01-foundation | 3/3 | 13 min | 4.3 min |
+| 02-order-book | 1/4 | 13 min | 13 min |
 
 **Recent Trend:**
-- Last 5 plans: 01-01 (6 min), 01-02 (2 min), 01-03 (5 min)
-- Trend: steady
+- Last 5 plans: 01-01 (6 min), 01-02 (2 min), 01-03 (5 min), 02-01 (13 min)
+- Trend: increasing (TDD plan with more complex implementation)
 
 *Updated after each plan completion*
 
@@ -57,6 +58,11 @@ Recent decisions affecting current work:
 - [01-03]: Delta messages at debug level, snapshots at info (prevents log flooding at 50+ msg/sec)
 - [01-03]: WsMessage is flat catch-all struct with Optional fields (simpler than tagged enum for Phase 1)
 - [01-03]: Backoff resets after connection lasts >60 seconds (distinguishes transient from stable connections)
+- [02-01]: ref_price set from integer midpoint of best bid/ask ticks -- truncates toward bid side for 1-tick spreads
+- [02-01]: BOOK_DEPTH=10,000 per side covers $1,000 range with tick_size=0.10; 44x headroom
+- [02-01]: NO_BEST sentinel = BOOK_DEPTH for branch-free BBO access
+- [02-01]: BookMetrics microprice in tick-space (not dollar-space) for consistency
+- [02-01]: tick_size corrected from 0.01 to 0.10 for BTCUSDT (verified via live Bybit API)
 
 ### Pending Todos
 
@@ -71,5 +77,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-15
-Stopped at: Completed 01-03-PLAN.md (WebSocket feed, clock sync, main.rs). Phase 1 complete. Next: Phase 2 (Order Book)
+Stopped at: Completed 02-01-PLAN.md (ArrayOrderBook, BookMetrics, tick_size fix). Next: 02-02 (Book Maintenance)
 Resume file: None
