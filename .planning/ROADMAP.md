@@ -13,7 +13,7 @@ Build a paper-trading market-making engine on Bybit perpetual futures in six pha
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Foundation and Connectivity** - Core types, configuration, logging, and live Bybit WebSocket feed
-- [ ] **Phase 2: Order Book and Basic Execution** - L2 order book with sub-microsecond updates and order lifecycle management
+- [x] **Phase 2: Order Book and Basic Execution** - L2 order book with sub-microsecond updates and order lifecycle management
 - [ ] **Phase 3: Minimum Viable Market Maker** - Fixed-spread quoting with inventory management and risk checks on live data
 - [ ] **Phase 4: Paper Trading Engine and Signal Infrastructure** - Queue-based fill simulation and shared signal computation layer
 - [ ] **Phase 5: Avellaneda-Stoikov and Signal Refinement** - Academic market-making model replaces fixed-spread, full signal suite operational
@@ -51,10 +51,10 @@ Plans:
 **Plans**: 4 plans in 3 waves
 
 Plans:
-- [ ] 02-01-PLAN.md -- Array-indexed L2 order book with snapshot/delta support and BookMetrics (TDD, Wave 1)
-- [ ] 02-02-PLAN.md -- Book maintenance, sequence gap handling, REST re-snapshot, and feed health monitoring (Wave 2)
-- [ ] 02-03-PLAN.md -- Order execution engine with HMAC-SHA256 REST client, lifecycle tracking, rate limiter, self-match prevention (Wave 1)
-- [ ] 02-04-PLAN.md -- Trade/ticker feed ingestion, raw binary message logging, and main.rs integration (Wave 3)
+- [x] 02-01-PLAN.md -- Array-indexed L2 order book with snapshot/delta support and BookMetrics (TDD, Wave 1)
+- [x] 02-02-PLAN.md -- Book maintenance, sequence gap handling, REST re-snapshot, and feed health monitoring (Wave 2)
+- [x] 02-03-PLAN.md -- Order execution engine with HMAC-SHA256 REST client, lifecycle tracking, rate limiter, self-match prevention (Wave 1)
+- [x] 02-04-PLAN.md -- Trade/ticker feed ingestion, raw binary message logging, and main.rs integration (Wave 3)
 
 ### Phase 3: Minimum Viable Market Maker
 **Goal**: A fixed-spread market maker quotes on Bybit Demo Trading with inventory management and risk controls -- the first end-to-end validation of the full pipeline
@@ -134,7 +134,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Foundation and Connectivity | 3/3 | ✓ Complete | 2026-02-15 |
-| 2. Order Book and Basic Execution | 0/4 | Not started | - |
+| 2. Order Book and Basic Execution | 4/4 | ✓ Complete | 2026-02-15 |
 | 3. Minimum Viable Market Maker | 0/3 | Not started | - |
 | 4. Paper Trading Engine and Signal Infrastructure | 0/4 | Not started | - |
 | 5. Avellaneda-Stoikov and Signal Refinement | 0/3 | Not started | - |
