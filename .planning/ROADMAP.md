@@ -14,7 +14,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Foundation and Connectivity** - Core types, configuration, logging, and live Bybit WebSocket feed
 - [x] **Phase 2: Order Book and Basic Execution** - L2 order book with sub-microsecond updates and order lifecycle management
-- [ ] **Phase 3: Minimum Viable Market Maker** - Fixed-spread quoting with inventory management and risk checks on live data
+- [x] **Phase 3: Minimum Viable Market Maker** - Fixed-spread quoting with inventory management and risk checks on live data
 - [ ] **Phase 4: Paper Trading Engine and Signal Infrastructure** - Queue-based fill simulation and shared signal computation layer
 - [ ] **Phase 5: Avellaneda-Stoikov and Signal Refinement** - Academic market-making model replaces fixed-spread, full signal suite operational
 - [ ] **Phase 6: Hardening and Performance** - State persistence, crash recovery, SPSC ring buffer, CPU pinning, latency instrumentation
@@ -69,9 +69,9 @@ Plans:
 **Plans**: 3 plans in 3 waves (sequential)
 
 Plans:
-- [ ] 03-01-PLAN.md -- Fixed-spread quoting strategy with inventory skew, Strategy enum, and config extensions (Wave 1)
-- [ ] 03-02-PLAN.md -- Risk management layer: pre-trade gate, kill switch, price velocity, daily loss (Wave 2)
-- [ ] 03-03-PLAN.md -- QuoteManager, private WebSocket, strategy event loop, and live Demo Trading (Wave 3)
+- [x] 03-01-PLAN.md -- Fixed-spread quoting strategy with inventory skew, Strategy enum, and config extensions (Wave 1)
+- [x] 03-02-PLAN.md -- Risk management layer: pre-trade gate, kill switch, price velocity, daily loss (Wave 2)
+- [x] 03-03-PLAN.md -- QuoteManager, private WebSocket, strategy event loop, and live Demo Trading (Wave 3)
 
 ### Phase 4: Paper Trading Engine and Signal Infrastructure
 **Goal**: The engine runs against live data in paper-trading mode with queue-based fill simulation, and all signals (microprice, OFI, volatility, book signals) are computed per tick
@@ -135,7 +135,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6
 |-------|----------------|--------|-----------|
 | 1. Foundation and Connectivity | 3/3 | ✓ Complete | 2026-02-15 |
 | 2. Order Book and Basic Execution | 4/4 | ✓ Complete | 2026-02-15 |
-| 3. Minimum Viable Market Maker | 0/3 | Not started | - |
+| 3. Minimum Viable Market Maker | 3/3 | ✓ Complete | 2026-02-16 |
 | 4. Paper Trading Engine and Signal Infrastructure | 0/4 | Not started | - |
 | 5. Avellaneda-Stoikov and Signal Refinement | 0/3 | Not started | - |
 | 6. Hardening and Performance | 0/4 | Not started | - |
