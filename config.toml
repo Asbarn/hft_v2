@@ -1,0 +1,24 @@
+# HFT Engine Configuration (Development)
+
+[exchange]
+# Public market data WebSocket (mainnet -- shared by demo and live)
+ws_public_url = "wss://stream.bybit.com/v5/public/linear"
+# REST API (demo trading)
+rest_url = "https://api-demo.bybit.com"
+# Private WebSocket (demo trading -- for future phases)
+ws_private_url = "wss://stream-demo.bybit.com/v5/private"
+# Validity window for authenticated requests (ms)
+recv_window_ms = 5000
+
+[symbol]
+name = "BTCUSDT"
+tick_size = 0.01
+lot_size = 0.001
+
+[logging]
+# RUST_LOG-style filter directive
+level = "info,hft_v2=debug"
+# Enable JSON file logging (for production)
+json_file = false
+# Directory for log files
+log_dir = "./logs"

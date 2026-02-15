@@ -1,0 +1,89 @@
+use serde::Deserialize;
+
+use super::validation;
+
+/// Top-level configuration loaded from config.toml.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Config {
+    pub exchange: ExchangeConfig,
+    pub symbol: SymbolConfig,
+    pub logging: LoggingConfig,
+}
+
+/// Exchange connection settings.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ExchangeConfig {
+    pub ws_public_url: String,
+    pub rest_url: String,
+    pub ws_private_url: String,
+    pub recv_window_ms: u64,
+}
+
+/// Trading symbol parameters.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SymbolConfig {
+    pub name: String,
+    pub tick_size: f64,
+    pub lot_size: f64,
+}
+
+/// Logging configuration.
+#[derive(Debug, Clone, Deserialize)]
+pub struct LoggingConfig {
+    pub level: String,
+    pub json_file: bool,
+    pub log_dir: String,
+}
+
+impl Config {
+    /// Load configuration from a TOML file at the given path.
+    ///
+    /// Reads the file, deserializes to Config, and validates all fields.
+    pub fn load(path: &str) -> anyhow::Result<Self> {
+        let content = std::fs::read_to_string(path)?;
+        let config: Config = toml::from_str(&content)?;
+        validation::validate(&config)?;
+        Ok(config)
+    }
+
+    /// Log startup information including version, git hash, exchange URLs, and symbol details.
+    ///
+    /// Does NOT log API keys -- only reports whether they are present.
+    pub fn log_startup_info(&self, has_api_key: bool) {
+        let version = env!("CARGO_PKG_VERSION");
+        let git_hash = option_env!("GIT_HASH").unwrap_or("unknown");
+
+        tracing::info!(
+            version = version,
+            git_hash = git_hash,
+            ws_public_url = %self.exchange.ws_public_url,
+            rest_url = %self.exchange.rest_url,
+            symbol = %self.symbol.name,
+            tick_size = self.symbol.tick_size,
+            "HFT engine starting"
+        );
+
+        tracing::info!(
+            recv_window_ms = self.exchange.recv_window_ms,
+            log_level = %self.logging.level,
+            has_api_key = has_api_key,
+            "Configuration loaded"
+        );
+    }
+}
+
+impl SymbolConfig {
+    /// Precomputed reciprocal of tick_size for hot-path multiplication.
+    /// Used by `Price::from_str` to avoid division.
+    #[inline(always)]
+    pub fn tick_size_recip(&self) -> f64 {
+        1.0 / self.tick_size
+    }
+
+    /// Precomputed reciprocal of lot_size for hot-path multiplication.
+    /// Used by `Quantity::from_f64` to avoid division.
+    #[inline(always)]
+    pub fn lot_size_recip(&self) -> f64 {
+        1.0 / self.lot_size
+    }
+}
