@@ -31,12 +31,12 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. Core types (Price as i64 ticks, Quantity, OrderId, Side, Timestamp) compile and pass unit tests for conversion and arithmetic
   4. WebSocket automatically reconnects after disconnect and resumes receiving data within seconds
   5. Startup logs display active configuration values and build metadata for audit
-**Plans**: TBD
+**Plans**: 3 plans in 3 waves (sequential)
 
 Plans:
-- [ ] 01-01: Core types and integer-tick price representation
-- [ ] 01-02: TOML configuration, secrets management, and structured logging
-- [ ] 01-03: Bybit WebSocket client with reconnection and clock sync
+- [ ] 01-01-PLAN.md -- Core types and integer-tick price representation (TDD, Wave 1)
+- [ ] 01-02-PLAN.md -- TOML configuration, secrets management, and structured logging (Wave 2)
+- [ ] 01-03-PLAN.md -- Bybit WebSocket client with reconnection and clock sync (Wave 3)
 
 ### Phase 2: Order Book and Basic Execution
 **Goal**: Live Bybit data maintains a correct, fast L2 order book, and the order execution layer can submit and track orders through their lifecycle
@@ -133,7 +133,7 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Foundation and Connectivity | 0/3 | Not started | - |
+| 1. Foundation and Connectivity | 0/3 | Planned | - |
 | 2. Order Book and Basic Execution | 0/4 | Not started | - |
 | 3. Minimum Viable Market Maker | 0/3 | Not started | - |
 | 4. Paper Trading Engine and Signal Infrastructure | 0/4 | Not started | - |
