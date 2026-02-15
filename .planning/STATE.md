@@ -5,33 +5,33 @@
 See: .planning/PROJECT.md (updated 2026-02-15)
 
 **Core value:** The shared signal infrastructure computed once per tick and consumed by all strategies must be correct, fast, and zero-allocation -- everything else builds on this foundation
-**Current focus:** Phase 2 - Order Book and Basic Execution
+**Current focus:** Phase 2 Complete -- Ready for Phase 3 (Market Making Strategy)
 
 ## Current Position
 
-Phase: 2 of 6 (Order Book and Basic Execution)
-Plan: 4 of 4 in current phase
-Status: In Progress
-Last activity: 2026-02-15 -- Plan 02-02 complete: Book maintenance with gap detection, REST re-snapshot, feed health monitor
+Phase: 2 of 6 (Order Book and Basic Execution) -- COMPLETE
+Plan: 4 of 4 in current phase (all done)
+Status: Phase Complete
+Last activity: 2026-02-15 -- Plan 02-04 complete: Trade/ticker feed ingestion, raw logging, Phase 2 fully wired
 
-Progress: [████░░░░░░] 38%
+Progress: [████░░░░░░] 44%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 6
-- Average duration: 7.5 min
-- Total execution time: 0.75 hours
+- Total plans completed: 7
+- Average duration: 7.7 min
+- Total execution time: 0.9 hours
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 01-foundation | 3/3 | 13 min | 4.3 min |
-| 02-order-book | 3/4 | 33 min | 11.0 min |
+| 02-order-book | 4/4 | 40 min | 10.0 min |
 
 **Recent Trend:**
-- Last 5 plans: 01-03 (5 min), 02-01 (13 min), 02-03 (14 min), 02-02 (6 min)
+- Last 5 plans: 02-01 (13 min), 02-03 (14 min), 02-02 (6 min), 02-04 (7 min)
 - Trend: Phase 2 plans vary in complexity (6-14 min)
 
 *Updated after each plan completion*
@@ -72,6 +72,10 @@ Recent decisions affecting current work:
 - [02-02]: Drift threshold is 2 ticks -- stricter would cause false positives from normal market movement
 - [02-02]: Periodic REST checks use elapsed-time guards in message loop (not separate tokio tasks)
 - [02-02]: BookMetrics logged in dollar-space (ticks * tick_size) at info level every 5s for readability
+- [02-04]: WsMessage.data changed to serde_json::Value with typed accessors for multi-topic support
+- [02-04]: TradeBuffer capacity=1024 stores last 1024 trades for Phase 4 signal computation
+- [02-04]: RawMessageLogger flushes every 1000 messages (not time-based) for write batching
+- [02-04]: FeedConfig metrics_log_interval_secs replaces hardcoded constant (config-driven)
 
 ### Pending Todos
 
@@ -86,5 +90,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-15
-Stopped at: Completed 02-02-PLAN.md (Book maintenance: BookMaintainer, gap detection, REST re-snapshot, FeedHealthMonitor). Next: 02-04 (last Phase 2 plan)
+Stopped at: Completed 02-04-PLAN.md (Trade/ticker feed ingestion, raw logging, Phase 2 complete). Next: Phase 3 planning
 Resume file: None
