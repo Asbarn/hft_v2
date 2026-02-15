@@ -6,3 +6,4 @@ pub mod book;
 pub mod execution;
 pub mod risk;
 pub mod strategy;
+pub mod engine;

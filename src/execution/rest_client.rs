@@ -65,6 +65,17 @@ pub struct AmendOrderRequest {
     pub price: Option<String>,
 }
 
+/// Request body for POST /v5/order/cancel-all.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelAllRequest {
+    pub category: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settle_coin: Option<String>,
+}
+
 /// Request body for POST /v5/order/cancel.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -143,6 +154,21 @@ pub struct OpenOrderInfo {
 #[serde(rename_all = "camelCase")]
 pub struct OpenOrderListResult {
     pub list: Vec<OpenOrderInfo>,
+}
+
+/// Response result from POST /v5/order/cancel-all.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelAllResponse {
+    pub list: Vec<CancelAllItem>,
+}
+
+/// Individual cancelled order in cancel-all response.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelAllItem {
+    pub order_id: String,
+    pub order_link_id: String,
 }
 
 impl BybitRestClient {
@@ -326,6 +352,56 @@ impl BybitRestClient {
         }
         Ok(response.result.list)
     }
+
+    /// Cancel all open orders for a symbol via POST /v5/order/cancel-all.
+    ///
+    /// Cancels up to 500 orders atomically in a single API call.
+    /// Critical for kill switch: ensures all resting orders are pulled immediately.
+    pub async fn cancel_all_orders(&self, symbol: &str) -> Result<()> {
+        let request = CancelAllRequest {
+            category: "linear",
+            symbol: Some(symbol.to_string()),
+            settle_coin: None,
+        };
+
+        let timestamp = crate::feed::clock::server_time_ms();
+        let body = serde_json::to_string(&request)?;
+        let signature = self.sign(timestamp, &body);
+
+        let resp = self
+            .client
+            .post(format!("{}/v5/order/cancel-all", self.base_url))
+            .header("X-BAPI-API-KEY", &self.api_key)
+            .header("X-BAPI-TIMESTAMP", timestamp.to_string())
+            .header("X-BAPI-SIGN", &signature)
+            .header("X-BAPI-RECV-WINDOW", self.recv_window.to_string())
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .await?;
+
+        let response: ApiResponse<CancelAllResponse> = resp.json().await?;
+        if response.ret_code != 0 {
+            return Err(anyhow!(
+                "cancel_all_orders failed: retCode={}, retMsg={}",
+                response.ret_code,
+                response.ret_msg
+            ));
+        }
+
+        tracing::info!(
+            symbol = symbol,
+            cancelled_count = response.result.list.len(),
+            "All orders cancelled for {}", symbol
+        );
+
+        Ok(())
+    }
+
+    /// Accessor for the base URL (used by strategy loop for position queries).
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
 }
 
 #[cfg(test)]
@@ -478,6 +554,34 @@ mod tests {
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("\"orderId\":\"EX_ORDER_123\""));
         assert!(!json.contains("\"orderLinkId\""));
+    }
+
+    #[test]
+    fn test_cancel_all_request_serialization() {
+        let request = CancelAllRequest {
+            category: "linear",
+            symbol: Some("BTCUSDT".to_string()),
+            settle_coin: None,
+        };
+
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(json.contains("\"category\":\"linear\""));
+        assert!(json.contains("\"symbol\":\"BTCUSDT\""));
+        // settle_coin is None, should be skipped
+        assert!(!json.contains("settleCoin"));
+    }
+
+    #[test]
+    fn test_cancel_all_request_with_settle_coin() {
+        let request = CancelAllRequest {
+            category: "linear",
+            symbol: None,
+            settle_coin: Some("USDT".to_string()),
+        };
+
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(json.contains("\"settleCoin\":\"USDT\""));
+        assert!(!json.contains("\"symbol\""));
     }
 
     #[test]

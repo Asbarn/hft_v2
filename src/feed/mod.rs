@@ -6,3 +6,4 @@ pub mod health;
 pub mod raw_log;
 pub mod trade_buffer;
 pub mod ticker_state;
+pub mod private_ws;
