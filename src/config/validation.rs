@@ -98,7 +98,7 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::settings::{BookConfig, ExchangeConfig, ExecutionConfig, FeedConfig, LoggingConfig, SymbolConfig};
+    use crate::config::settings::{BookConfig, ExchangeConfig, ExecutionConfig, FeedConfig, LoggingConfig, StrategyConfig, SymbolConfig};
 
     fn valid_config() -> Config {
         Config {
@@ -132,6 +132,15 @@ mod tests {
                 raw_log_enabled: true,
                 raw_log_dir: "./data".to_string(),
                 metrics_log_interval_secs: 5,
+            },
+            strategy: StrategyConfig {
+                strategy_type: "fixed_spread".to_string(),
+                half_spread_ticks: 5,
+                min_spread_ticks: 3,
+                order_qty_lots: 1,
+                max_position_lots: 100,
+                skew_factor: 0.5,
+                tick_interval_ms: 100,
             },
         }
     }

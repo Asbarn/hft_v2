@@ -11,6 +11,28 @@ pub struct Config {
     pub execution: ExecutionConfig,
     pub book: BookConfig,
     pub feed: FeedConfig,
+    pub strategy: StrategyConfig,
+}
+
+/// Strategy configuration for the quoting engine.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StrategyConfig {
+    /// Strategy type identifier (validated to "fixed_spread" for now).
+    pub strategy_type: String,
+    /// Fixed half-spread in ticks. The base distance from mid-price for each side.
+    pub half_spread_ticks: i64,
+    /// Minimum spread floor in ticks. Quotes never tighter than this (MM-07).
+    pub min_spread_ticks: i64,
+    /// Order quantity in lots per side.
+    pub order_qty_lots: u64,
+    /// Maximum absolute position in lots. Used for hard position limits (MM-05)
+    /// and inventory skew computation. Co-located here since the strategy needs it directly.
+    pub max_position_lots: i64,
+    /// Inventory skew factor in [0.0, 1.0]. Controls how aggressively quotes
+    /// shift away from the overweight side.
+    pub skew_factor: f64,
+    /// Strategy tick rate in milliseconds. How often the strategy recomputes quotes.
+    pub tick_interval_ms: u64,
 }
 
 /// Exchange connection settings.

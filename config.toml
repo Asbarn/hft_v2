@@ -45,3 +45,12 @@ reconciliation_interval_secs = 30
 create_rate_limit = 10
 amend_rate_limit = 10
 cancel_rate_limit = 20
+
+[strategy]
+strategy_type = "fixed_spread"
+half_spread_ticks = 5
+min_spread_ticks = 3
+order_qty_lots = 1
+max_position_lots = 100
+skew_factor = 0.5
+tick_interval_ms = 100
