@@ -24,6 +24,12 @@ json_file = false
 # Directory for log files
 log_dir = "./logs"
 
+[book]
+# Stale feed detection threshold (seconds, 1-60)
+stale_threshold_secs = 5
+# REST snapshot comparison interval for drift detection (seconds, 10-300)
+comparison_interval_secs = 30
+
 [execution]
 # Position reconciliation interval (seconds, 10-300)
 reconciliation_interval_secs = 30

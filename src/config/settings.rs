@@ -9,6 +9,7 @@ pub struct Config {
     pub symbol: SymbolConfig,
     pub logging: LoggingConfig,
     pub execution: ExecutionConfig,
+    pub book: BookConfig,
 }
 
 /// Exchange connection settings.
@@ -34,6 +35,15 @@ pub struct LoggingConfig {
     pub level: String,
     pub json_file: bool,
     pub log_dir: String,
+}
+
+/// Book maintenance configuration.
+#[derive(Debug, Clone, Deserialize)]
+pub struct BookConfig {
+    /// Threshold in seconds for detecting stale feed data (default: 5).
+    pub stale_threshold_secs: u64,
+    /// Interval in seconds between periodic REST snapshot comparisons (default: 30).
+    pub comparison_interval_secs: u64,
 }
 
 /// Execution engine configuration.

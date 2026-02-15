@@ -45,6 +45,18 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
         "logging.level must not be empty"
     );
 
+    // Book maintenance validation
+    ensure!(
+        config.book.stale_threshold_secs >= 1 && config.book.stale_threshold_secs <= 60,
+        "book.stale_threshold_secs must be 1-60, got {}",
+        config.book.stale_threshold_secs
+    );
+    ensure!(
+        config.book.comparison_interval_secs >= 10 && config.book.comparison_interval_secs <= 300,
+        "book.comparison_interval_secs must be 10-300, got {}",
+        config.book.comparison_interval_secs
+    );
+
     // Execution validation
     ensure!(
         config.execution.reconciliation_interval_secs >= 10
@@ -74,7 +86,7 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::settings::{ExchangeConfig, ExecutionConfig, LoggingConfig, SymbolConfig};
+    use crate::config::settings::{BookConfig, ExchangeConfig, ExecutionConfig, LoggingConfig, SymbolConfig};
 
     fn valid_config() -> Config {
         Config {
@@ -93,6 +105,10 @@ mod tests {
                 level: "info,hft_v2=debug".to_string(),
                 json_file: false,
                 log_dir: "./logs".to_string(),
+            },
+            book: BookConfig {
+                stale_threshold_secs: 5,
+                comparison_interval_secs: 30,
             },
             execution: ExecutionConfig {
                 reconciliation_interval_secs: 30,
@@ -197,6 +213,8 @@ mod tests {
         assert!((config.symbol.lot_size - 0.001).abs() < f64::EPSILON);
         assert_eq!(config.execution.reconciliation_interval_secs, 30);
         assert_eq!(config.execution.create_rate_limit, 10);
+        assert_eq!(config.book.stale_threshold_secs, 5);
+        assert_eq!(config.book.comparison_interval_secs, 30);
     }
 
     #[test]
@@ -255,6 +273,54 @@ mod tests {
         assert!(
             err.to_string()
                 .contains("cancel_rate_limit must be 1-100"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_stale_threshold_too_low_fails() {
+        let mut config = valid_config();
+        config.book.stale_threshold_secs = 0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("stale_threshold_secs must be 1-60"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_stale_threshold_too_high_fails() {
+        let mut config = valid_config();
+        config.book.stale_threshold_secs = 100;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("stale_threshold_secs must be 1-60"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_comparison_interval_too_low_fails() {
+        let mut config = valid_config();
+        config.book.comparison_interval_secs = 5;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("comparison_interval_secs must be 10-300"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_comparison_interval_too_high_fails() {
+        let mut config = valid_config();
+        config.book.comparison_interval_secs = 500;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("comparison_interval_secs must be 10-300"),
             "unexpected error: {err}"
         );
     }
