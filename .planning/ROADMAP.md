@@ -48,13 +48,13 @@ Plans:
   3. Sequence gaps in the Bybit feed trigger automatic re-snapshot and the book recovers without manual intervention
   4. A test order can be submitted to Bybit Demo Trading via REST API, tracked through Created->Sent->Acked->Filled/Cancelled states, and its final state matches the exchange
   5. Feed health monitoring detects stale data (no update for 5+ seconds) and logs a warning
-**Plans**: TBD
+**Plans**: 4 plans in 3 waves
 
 Plans:
-- [ ] 02-01: Array-indexed L2 order book with snapshot and delta support
-- [ ] 02-02: Book maintenance, sequence gap handling, and feed health monitoring
-- [ ] 02-03: Order execution engine with REST submission and lifecycle tracking
-- [ ] 02-04: Trade/ticker feed ingestion and raw message logging
+- [ ] 02-01-PLAN.md -- Array-indexed L2 order book with snapshot/delta support and BookMetrics (TDD, Wave 1)
+- [ ] 02-02-PLAN.md -- Book maintenance, sequence gap handling, REST re-snapshot, and feed health monitoring (Wave 2)
+- [ ] 02-03-PLAN.md -- Order execution engine with HMAC-SHA256 REST client, lifecycle tracking, rate limiter, self-match prevention (Wave 1)
+- [ ] 02-04-PLAN.md -- Trade/ticker feed ingestion, raw binary message logging, and main.rs integration (Wave 3)
 
 ### Phase 3: Minimum Viable Market Maker
 **Goal**: A fixed-spread market maker quotes on Bybit Demo Trading with inventory management and risk controls -- the first end-to-end validation of the full pipeline
