@@ -5,23 +5,23 @@
 See: .planning/PROJECT.md (updated 2026-02-15)
 
 **Core value:** The shared signal infrastructure computed once per tick and consumed by all strategies must be correct, fast, and zero-allocation -- everything else builds on this foundation
-**Current focus:** Phase 3 in progress -- Fixed-spread strategy and config built, risk management next
+**Current focus:** Phase 3 in progress -- Strategy, risk management complete; integration wiring next
 
 ## Current Position
 
 Phase: 3 of 6 (Minimum Viable Market Maker)
-Plan: 1 of 3 in current phase (complete)
+Plan: 2 of 3 in current phase (complete)
 Status: Executing
-Last activity: 2026-02-15 -- Plan 03-01 complete: Fixed-spread quoting strategy with inventory skew, config extensions
+Last activity: 2026-02-15 -- Plan 03-02 complete: Risk management layer with kill switch, pre-trade gate, price velocity monitor
 
-Progress: [█████░░░░░] 50%
+Progress: [██████░░░░] 56%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 8
-- Average duration: 7.4 min
-- Total execution time: 1.0 hours
+- Total plans completed: 9
+- Average duration: 7.1 min
+- Total execution time: 1.1 hours
 
 **By Phase:**
 
@@ -29,11 +29,11 @@ Progress: [█████░░░░░] 50%
 |-------|-------|-------|----------|
 | 01-foundation | 3/3 | 13 min | 4.3 min |
 | 02-order-book | 4/4 | 40 min | 10.0 min |
-| 03-market-maker | 1/3 | 5 min | 5.0 min |
+| 03-market-maker | 2/3 | 9 min | 4.5 min |
 
 **Recent Trend:**
-- Last 5 plans: 02-03 (14 min), 02-02 (6 min), 02-04 (7 min), 03-01 (5 min)
-- Trend: Stabilizing around 5-7 min for well-scoped plans
+- Last 5 plans: 02-02 (6 min), 02-04 (7 min), 03-01 (5 min), 03-02 (4 min)
+- Trend: Accelerating -- well-scoped plans consistently under 5 min
 
 *Updated after each plan completion*
 
@@ -81,6 +81,11 @@ Recent decisions affecting current work:
 - [03-01]: Daily loss tracked in ticks (integer) to avoid f64 drift -- convert to USD only for display
 - [03-01]: Min spread floor enforced by proportional scaling of both offsets when effective spread < min_spread_ticks
 - [03-01]: Inventory skew formula: -(position/max_position) * skew_factor * half_spread_ticks -- linear, configurable
+- [03-02]: KillSwitch uses AtomicBool (Acquire/Release) for hot-path, Mutex<Option<String>> for first-trigger-reason -- separates fast from rare path
+- [03-02]: CancellationToken child_token() on clone_ref for async shutdown propagation
+- [03-02]: Risk check priority: kill switch > stale data > velocity > daily loss > position > aggregate > fat-finger
+- [03-02]: Stale data, velocity breach, and daily loss auto-trigger the kill switch (defense-in-depth)
+- [03-02]: PriceVelocityMonitor needs 3+ samples (2+ returns) before computing sigma -- avoids startup false positives
 
 ### Pending Todos
 
@@ -95,5 +100,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-15
-Stopped at: Completed 03-01-PLAN.md (Fixed-spread quoting strategy, config extensions). Next: 03-02 (risk management)
+Stopped at: Completed 03-02-PLAN.md (Risk management: kill switch, pre-trade gate, velocity monitor). Next: 03-03 (integration wiring)
 Resume file: None
