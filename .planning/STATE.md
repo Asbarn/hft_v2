@@ -10,29 +10,29 @@ See: .planning/PROJECT.md (updated 2026-02-15)
 ## Current Position
 
 Phase: 2 of 6 (Order Book and Basic Execution)
-Plan: 3 of 4 in current phase
+Plan: 4 of 4 in current phase
 Status: In Progress
-Last activity: 2026-02-15 -- Plan 02-03 complete: Execution layer with REST client, order state machine, rate limiter, self-match prevention, reconciliation
+Last activity: 2026-02-15 -- Plan 02-02 complete: Book maintenance with gap detection, REST re-snapshot, feed health monitor
 
-Progress: [████░░░░░░] 33%
+Progress: [████░░░░░░] 38%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 5
-- Average duration: 7.8 min
-- Total execution time: 0.7 hours
+- Total plans completed: 6
+- Average duration: 7.5 min
+- Total execution time: 0.75 hours
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 01-foundation | 3/3 | 13 min | 4.3 min |
-| 02-order-book | 2/4 | 27 min | 13.5 min |
+| 02-order-book | 3/4 | 33 min | 11.0 min |
 
 **Recent Trend:**
-- Last 5 plans: 01-02 (2 min), 01-03 (5 min), 02-01 (13 min), 02-03 (14 min)
-- Trend: increasing (more complex implementations in Phase 2)
+- Last 5 plans: 01-03 (5 min), 02-01 (13 min), 02-03 (14 min), 02-02 (6 min)
+- Trend: Phase 2 plans vary in complexity (6-14 min)
 
 *Updated after each plan completion*
 
@@ -67,6 +67,11 @@ Recent decisions affecting current work:
 - [02-03]: Reconciler position uses i64 lots with 1000x multiplier for lot_size=0.001 -- needs parameterization for other symbols
 - [02-03]: REST retCode=0 treated as Acked; private WebSocket fill tracking deferred to Phase 3
 - [02-03]: Self-match prevention is client-side heuristic; exchange SMP (CancelBySmp) is safety net
+- [02-02]: BookMaintainer comparison_interval_secs passed via constructor (config-driven, not hardcoded 30s)
+- [02-02]: Server restart detection (u=1) triggers re-initialization regardless of msg_type field
+- [02-02]: Drift threshold is 2 ticks -- stricter would cause false positives from normal market movement
+- [02-02]: Periodic REST checks use elapsed-time guards in message loop (not separate tokio tasks)
+- [02-02]: BookMetrics logged in dollar-space (ticks * tick_size) at info level every 5s for readability
 
 ### Pending Todos
 
@@ -81,5 +86,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-15
-Stopped at: Completed 02-03-PLAN.md (Execution layer: REST client, order state machine, rate limiter, self-match, reconciliation). Next: 02-02 or 02-04 (remaining Phase 2 plans)
+Stopped at: Completed 02-02-PLAN.md (Book maintenance: BookMaintainer, gap detection, REST re-snapshot, FeedHealthMonitor). Next: 02-04 (last Phase 2 plan)
 Resume file: None
