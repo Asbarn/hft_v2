@@ -1,0 +1,418 @@
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use serde::Deserialize;
+
+use super::book::ArrayOrderBook;
+use super::metrics::BookMetrics;
+use crate::feed::messages::OrderbookData;
+
+/// BookMaintainer owns the ArrayOrderBook and handles the full maintenance lifecycle:
+/// - Snapshot/delta dispatch from WebSocket messages
+/// - Pre-snapshot delta gating (discards deltas before first snapshot)
+/// - Sequence gap detection (triggers REST re-snapshot)
+/// - Periodic REST snapshot comparison for drift detection
+pub struct BookMaintainer {
+    book: ArrayOrderBook,
+    rest_url: String,
+    symbol: String,
+    http_client: reqwest::Client,
+    last_comparison_time: Instant,
+    comparison_interval: Duration,
+    needs_resnapshot: bool,
+}
+
+/// Bybit REST API orderbook response.
+#[derive(Debug, Deserialize)]
+struct RestOrderbookResponse {
+    #[serde(rename = "retCode")]
+    ret_code: i32,
+    result: RestOrderbookResult,
+}
+
+/// Inner result of the REST orderbook response.
+#[derive(Debug, Deserialize)]
+struct RestOrderbookResult {
+    #[allow(dead_code)]
+    s: String,
+    b: Vec<[String; 2]>,
+    a: Vec<[String; 2]>,
+    u: u64,
+    seq: u64,
+    #[allow(dead_code)]
+    ts: u64,
+}
+
+impl BookMaintainer {
+    /// Create a new BookMaintainer with an uninitialized book.
+    pub fn new(
+        tick_size: f64,
+        lot_size: f64,
+        rest_url: String,
+        symbol: String,
+        comparison_interval_secs: u64,
+    ) -> Self {
+        Self {
+            book: ArrayOrderBook::new(tick_size, lot_size),
+            rest_url,
+            symbol,
+            http_client: reqwest::Client::new(),
+            last_comparison_time: Instant::now(),
+            comparison_interval: Duration::from_secs(comparison_interval_secs),
+            needs_resnapshot: false,
+        }
+    }
+
+    /// Main dispatch method called from the feed client for each orderbook message.
+    ///
+    /// - Snapshots and server restarts (u=1) apply the full snapshot.
+    /// - Deltas before the first snapshot are discarded.
+    /// - Sequence gaps set the resnapshot flag and skip the delta.
+    /// - After a successful update, metrics are computed and logged at debug level.
+    pub fn handle_orderbook_message(&mut self, msg_type: &str, data: &OrderbookData, ts: u64) {
+        if msg_type == "snapshot" || data.u == 1 {
+            // Apply snapshot (either normal or server restart)
+            self.book
+                .apply_snapshot(&data.b, &data.a, data.u, data.seq, ts);
+
+            if data.u == 1 {
+                tracing::warn!(
+                    symbol = %data.s,
+                    update_id = data.u,
+                    bid_count = data.b.len(),
+                    ask_count = data.a.len(),
+                    "Server restart detected, book re-initialized"
+                );
+            } else {
+                tracing::info!(
+                    symbol = %data.s,
+                    update_id = data.u,
+                    bid_count = data.b.len(),
+                    ask_count = data.a.len(),
+                    "Book snapshot applied"
+                );
+            }
+
+            // Clear resnapshot flag after applying snapshot
+            self.needs_resnapshot = false;
+        } else if msg_type == "delta" {
+            // Gate: discard deltas before first snapshot
+            if !self.book.is_initialized() {
+                tracing::debug!(
+                    update_id = data.u,
+                    "Delta before snapshot, discarding"
+                );
+                return;
+            }
+
+            // Sequence gap detection: check if u values are contiguous
+            let expected_u = self.book.last_update_id() + 1;
+            if data.u != expected_u && self.book.last_update_id() != 0 {
+                tracing::warn!(
+                    expected = expected_u,
+                    received = data.u,
+                    "Sequence gap detected, requesting re-snapshot"
+                );
+                self.needs_resnapshot = true;
+                return;
+            }
+
+            // Apply the delta
+            self.book
+                .apply_delta(&data.b, &data.a, data.u, data.seq, ts);
+        }
+
+        // Log metrics at debug level after any successful update
+        if let Some(metrics) = BookMetrics::compute(&self.book) {
+            tracing::debug!(
+                mid_price_ticks = metrics.mid_price.as_ticks(),
+                microprice = format!("{:.4}", metrics.microprice),
+                spread_ticks = metrics.spread_ticks,
+                imbalance = format!("{:.4}", metrics.imbalance),
+                "Book metrics updated"
+            );
+        }
+    }
+
+    /// Periodically called to check if a REST re-snapshot is needed.
+    ///
+    /// Triggers on:
+    /// - `needs_resnapshot` flag (sequence gap detected)
+    /// - Elapsed time exceeds `comparison_interval` (periodic drift check)
+    ///
+    /// On drift detection (periodic comparison): if REST best bid/ask differs from
+    /// the book's best bid/ask by more than 2 ticks, re-applies the REST snapshot.
+    pub async fn check_and_resnapshot(&mut self) -> Result<()> {
+        let needs_periodic = self.last_comparison_time.elapsed() > self.comparison_interval;
+
+        if !self.needs_resnapshot && !needs_periodic {
+            return Ok(());
+        }
+
+        let url = format!(
+            "{}/v5/market/orderbook?category=linear&symbol={}&limit=50",
+            self.rest_url, self.symbol
+        );
+
+        tracing::info!(
+            reason = if self.needs_resnapshot {
+                "sequence_gap"
+            } else {
+                "periodic_comparison"
+            },
+            "Fetching REST orderbook snapshot"
+        );
+
+        let resp: RestOrderbookResponse = self.http_client.get(&url).send().await?.json().await?;
+
+        if resp.ret_code != 0 {
+            tracing::error!(
+                ret_code = resp.ret_code,
+                "REST orderbook request failed"
+            );
+            return Ok(());
+        }
+
+        let rest_result = &resp.result;
+
+        if self.needs_resnapshot {
+            // Direct re-snapshot: apply REST data as new baseline
+            tracing::info!(
+                update_id = rest_result.u,
+                bid_count = rest_result.b.len(),
+                ask_count = rest_result.a.len(),
+                "Applying REST re-snapshot (gap recovery)"
+            );
+            self.book.apply_snapshot(
+                &rest_result.b,
+                &rest_result.a,
+                rest_result.u,
+                rest_result.seq,
+                0, // REST doesn't have WS timestamp
+            );
+            self.needs_resnapshot = false;
+        } else {
+            // Periodic comparison: check for drift
+            let drift_detected = self.check_drift(rest_result);
+            if drift_detected {
+                tracing::warn!(
+                    update_id = rest_result.u,
+                    "Book drift detected, applying REST re-snapshot"
+                );
+                self.book.apply_snapshot(
+                    &rest_result.b,
+                    &rest_result.a,
+                    rest_result.u,
+                    rest_result.seq,
+                    0,
+                );
+            } else {
+                tracing::debug!("Periodic snapshot comparison: book is in sync");
+            }
+        }
+
+        self.last_comparison_time = Instant::now();
+        Ok(())
+    }
+
+    /// Compare REST snapshot BBO against the book's BBO.
+    /// Returns true if drift exceeds 2 ticks on either side.
+    fn check_drift(&self, rest: &RestOrderbookResult) -> bool {
+        let tick_size = self.book.tick_size();
+        if tick_size <= 0.0 {
+            return false;
+        }
+        let tick_size_recip = 1.0 / tick_size;
+
+        // Parse REST best bid
+        let rest_best_bid_ticks = rest
+            .b
+            .first()
+            .and_then(|l| l[0].parse::<f64>().ok())
+            .map(|p| (p * tick_size_recip).round() as i64);
+
+        // Parse REST best ask
+        let rest_best_ask_ticks = rest
+            .a
+            .first()
+            .and_then(|l| l[0].parse::<f64>().ok())
+            .map(|p| (p * tick_size_recip).round() as i64);
+
+        // Compare bid drift
+        if let (Some(rest_bid), Some(book_bid)) =
+            (rest_best_bid_ticks, self.book.best_bid().map(|p| p.as_ticks()))
+        {
+            let bid_drift = (rest_bid - book_bid).abs();
+            if bid_drift > 2 {
+                tracing::warn!(
+                    rest_bid_ticks = rest_bid,
+                    book_bid_ticks = book_bid,
+                    drift_ticks = bid_drift,
+                    "Bid drift exceeds threshold"
+                );
+                return true;
+            }
+        }
+
+        // Compare ask drift
+        if let (Some(rest_ask), Some(book_ask)) =
+            (rest_best_ask_ticks, self.book.best_ask().map(|p| p.as_ticks()))
+        {
+            let ask_drift = (rest_ask - book_ask).abs();
+            if ask_drift > 2 {
+                tracing::warn!(
+                    rest_ask_ticks = rest_ask,
+                    book_ask_ticks = book_ask,
+                    drift_ticks = ask_drift,
+                    "Ask drift exceeds threshold"
+                );
+                return true;
+            }
+        }
+
+        false
+    }
+
+    /// Immutable access to the underlying order book.
+    pub fn book(&self) -> &ArrayOrderBook {
+        &self.book
+    }
+
+    /// Whether the book has been initialized with at least one snapshot.
+    pub fn is_book_ready(&self) -> bool {
+        self.book.is_initialized()
+    }
+
+    /// Whether a REST re-snapshot is needed (exposed for testing).
+    #[cfg(test)]
+    fn needs_resnapshot(&self) -> bool {
+        self.needs_resnapshot
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_maintainer() -> BookMaintainer {
+        BookMaintainer::new(
+            0.10,
+            0.001,
+            "https://api-demo.bybit.com".to_string(),
+            "BTCUSDT".to_string(),
+            30,
+        )
+    }
+
+    fn make_snapshot_data(u: u64) -> OrderbookData {
+        OrderbookData {
+            s: "BTCUSDT".to_string(),
+            b: vec![
+                ["100.00".to_string(), "1.000".to_string()],
+                ["99.90".to_string(), "2.000".to_string()],
+            ],
+            a: vec![
+                ["100.10".to_string(), "1.500".to_string()],
+                ["100.20".to_string(), "2.500".to_string()],
+            ],
+            u,
+            seq: 1000,
+        }
+    }
+
+    fn make_delta_data(u: u64) -> OrderbookData {
+        OrderbookData {
+            s: "BTCUSDT".to_string(),
+            b: vec![["99.90".to_string(), "3.000".to_string()]],
+            a: vec![],
+            u,
+            seq: 1001,
+        }
+    }
+
+    #[test]
+    fn test_delta_before_snapshot_discarded() {
+        let mut maintainer = make_maintainer();
+
+        // Send a delta before any snapshot -- should be discarded
+        let delta = make_delta_data(5);
+        maintainer.handle_orderbook_message("delta", &delta, 1000);
+
+        // Book should remain uninitialized
+        assert!(!maintainer.is_book_ready());
+    }
+
+    #[test]
+    fn test_snapshot_initializes_book() {
+        let mut maintainer = make_maintainer();
+
+        // Apply a snapshot
+        let snapshot = make_snapshot_data(100);
+        maintainer.handle_orderbook_message("snapshot", &snapshot, 1000);
+
+        // Book should be initialized
+        assert!(maintainer.is_book_ready());
+
+        // Metrics should be computable
+        let metrics = BookMetrics::compute(maintainer.book());
+        assert!(metrics.is_some());
+
+        let metrics = metrics.unwrap();
+        assert!(metrics.spread_ticks > 0);
+    }
+
+    #[test]
+    fn test_sequence_gap_sets_resnapshot_flag() {
+        let mut maintainer = make_maintainer();
+
+        // Apply snapshot with u=100
+        let snapshot = make_snapshot_data(100);
+        maintainer.handle_orderbook_message("snapshot", &snapshot, 1000);
+        assert!(maintainer.is_book_ready());
+        assert!(!maintainer.needs_resnapshot());
+
+        // Send delta with u=103 (gap: expected 101)
+        let delta = make_delta_data(103);
+        maintainer.handle_orderbook_message("delta", &delta, 1001);
+
+        // Resnapshot flag should be set
+        assert!(maintainer.needs_resnapshot());
+
+        // The book's last_update_id should still be 100 (gap delta was not applied)
+        assert_eq!(maintainer.book().last_update_id(), 100);
+    }
+
+    #[test]
+    fn test_contiguous_delta_applied() {
+        let mut maintainer = make_maintainer();
+
+        // Apply snapshot with u=100
+        let snapshot = make_snapshot_data(100);
+        maintainer.handle_orderbook_message("snapshot", &snapshot, 1000);
+
+        // Send contiguous delta with u=101
+        let delta = make_delta_data(101);
+        maintainer.handle_orderbook_message("delta", &delta, 1001);
+
+        // The delta should have been applied
+        assert_eq!(maintainer.book().last_update_id(), 101);
+        assert!(!maintainer.needs_resnapshot());
+    }
+
+    #[test]
+    fn test_server_restart_u1_treated_as_snapshot() {
+        let mut maintainer = make_maintainer();
+
+        // Apply initial snapshot with u=100
+        let snapshot = make_snapshot_data(100);
+        maintainer.handle_orderbook_message("snapshot", &snapshot, 1000);
+
+        // Server restart: u=1 as a delta message type still triggers snapshot behavior
+        let restart_data = make_snapshot_data(1);
+        maintainer.handle_orderbook_message("delta", &restart_data, 2000);
+
+        // Book should be re-initialized with u=1
+        assert!(maintainer.is_book_ready());
+        assert_eq!(maintainer.book().last_update_id(), 1);
+    }
+}
