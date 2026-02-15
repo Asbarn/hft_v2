@@ -1,3 +1,4 @@
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -7,13 +8,17 @@ use super::book::ArrayOrderBook;
 use super::metrics::BookMetrics;
 use crate::feed::messages::OrderbookData;
 
-/// BookMaintainer owns the ArrayOrderBook and handles the full maintenance lifecycle:
+/// BookMaintainer handles the full maintenance lifecycle for a shared ArrayOrderBook:
 /// - Snapshot/delta dispatch from WebSocket messages
 /// - Pre-snapshot delta gating (discards deltas before first snapshot)
 /// - Sequence gap detection (triggers REST re-snapshot)
 /// - Periodic REST snapshot comparison for drift detection
+///
+/// The underlying ArrayOrderBook is protected by an `Arc<Mutex<...>>` so that the
+/// strategy loop can concurrently read BookMetrics from it. The mutex is held only
+/// for microseconds during apply_snapshot/apply_delta operations.
 pub struct BookMaintainer {
-    book: ArrayOrderBook,
+    book: Arc<Mutex<ArrayOrderBook>>,
     rest_url: String,
     symbol: String,
     http_client: reqwest::Client,
@@ -44,7 +49,9 @@ struct RestOrderbookResult {
 }
 
 impl BookMaintainer {
-    /// Create a new BookMaintainer with an uninitialized book.
+    /// Create a new BookMaintainer with an uninitialized book (creates its own ArrayOrderBook).
+    ///
+    /// Use this constructor when the feed owns the book (Phase 1-2 compatibility).
     pub fn new(
         tick_size: f64,
         lot_size: f64,
@@ -53,7 +60,27 @@ impl BookMaintainer {
         comparison_interval_secs: u64,
     ) -> Self {
         Self {
-            book: ArrayOrderBook::new(tick_size, lot_size),
+            book: Arc::new(Mutex::new(ArrayOrderBook::new(tick_size, lot_size))),
+            rest_url,
+            symbol,
+            http_client: reqwest::Client::new(),
+            last_comparison_time: Instant::now(),
+            comparison_interval: Duration::from_secs(comparison_interval_secs),
+            needs_resnapshot: false,
+        }
+    }
+
+    /// Create a new BookMaintainer with a shared ArrayOrderBook.
+    ///
+    /// Use this constructor when the book is shared with the strategy loop (Phase 3+).
+    pub fn with_shared_book(
+        book: Arc<Mutex<ArrayOrderBook>>,
+        rest_url: String,
+        symbol: String,
+        comparison_interval_secs: u64,
+    ) -> Self {
+        Self {
+            book,
             rest_url,
             symbol,
             http_client: reqwest::Client::new(),
@@ -70,10 +97,11 @@ impl BookMaintainer {
     /// - Sequence gaps set the resnapshot flag and skip the delta.
     /// - After a successful update, metrics are computed and logged at debug level.
     pub fn handle_orderbook_message(&mut self, msg_type: &str, data: &OrderbookData, ts: u64) {
+        let mut book = self.book.lock().unwrap();
+
         if msg_type == "snapshot" || data.u == 1 {
             // Apply snapshot (either normal or server restart)
-            self.book
-                .apply_snapshot(&data.b, &data.a, data.u, data.seq, ts);
+            book.apply_snapshot(&data.b, &data.a, data.u, data.seq, ts);
 
             if data.u == 1 {
                 tracing::warn!(
@@ -97,7 +125,7 @@ impl BookMaintainer {
             self.needs_resnapshot = false;
         } else if msg_type == "delta" {
             // Gate: discard deltas before first snapshot
-            if !self.book.is_initialized() {
+            if !book.is_initialized() {
                 tracing::debug!(
                     update_id = data.u,
                     "Delta before snapshot, discarding"
@@ -106,8 +134,8 @@ impl BookMaintainer {
             }
 
             // Sequence gap detection: check if u values are contiguous
-            let expected_u = self.book.last_update_id() + 1;
-            if data.u != expected_u && self.book.last_update_id() != 0 {
+            let expected_u = book.last_update_id() + 1;
+            if data.u != expected_u && book.last_update_id() != 0 {
                 tracing::warn!(
                     expected = expected_u,
                     received = data.u,
@@ -118,12 +146,11 @@ impl BookMaintainer {
             }
 
             // Apply the delta
-            self.book
-                .apply_delta(&data.b, &data.a, data.u, data.seq, ts);
+            book.apply_delta(&data.b, &data.a, data.u, data.seq, ts);
         }
 
         // Log metrics at debug level after any successful update
-        if let Some(metrics) = BookMetrics::compute(&self.book) {
+        if let Some(metrics) = BookMetrics::compute(&book) {
             tracing::debug!(
                 mid_price_ticks = metrics.mid_price.as_ticks(),
                 microprice = format!("{:.4}", metrics.microprice),
@@ -174,6 +201,7 @@ impl BookMaintainer {
         }
 
         let rest_result = &resp.result;
+        let mut book = self.book.lock().unwrap();
 
         if self.needs_resnapshot {
             // Direct re-snapshot: apply REST data as new baseline
@@ -183,7 +211,7 @@ impl BookMaintainer {
                 ask_count = rest_result.a.len(),
                 "Applying REST re-snapshot (gap recovery)"
             );
-            self.book.apply_snapshot(
+            book.apply_snapshot(
                 &rest_result.b,
                 &rest_result.a,
                 rest_result.u,
@@ -193,13 +221,13 @@ impl BookMaintainer {
             self.needs_resnapshot = false;
         } else {
             // Periodic comparison: check for drift
-            let drift_detected = self.check_drift(rest_result);
+            let drift_detected = check_drift(&book, rest_result);
             if drift_detected {
                 tracing::warn!(
                     update_id = rest_result.u,
                     "Book drift detected, applying REST re-snapshot"
                 );
-                self.book.apply_snapshot(
+                book.apply_snapshot(
                     &rest_result.b,
                     &rest_result.a,
                     rest_result.u,
@@ -215,72 +243,20 @@ impl BookMaintainer {
         Ok(())
     }
 
-    /// Compare REST snapshot BBO against the book's BBO.
-    /// Returns true if drift exceeds 2 ticks on either side.
-    fn check_drift(&self, rest: &RestOrderbookResult) -> bool {
-        let tick_size = self.book.tick_size();
-        if tick_size <= 0.0 {
-            return false;
-        }
-        let tick_size_recip = 1.0 / tick_size;
-
-        // Parse REST best bid
-        let rest_best_bid_ticks = rest
-            .b
-            .first()
-            .and_then(|l| l[0].parse::<f64>().ok())
-            .map(|p| (p * tick_size_recip).round() as i64);
-
-        // Parse REST best ask
-        let rest_best_ask_ticks = rest
-            .a
-            .first()
-            .and_then(|l| l[0].parse::<f64>().ok())
-            .map(|p| (p * tick_size_recip).round() as i64);
-
-        // Compare bid drift
-        if let (Some(rest_bid), Some(book_bid)) =
-            (rest_best_bid_ticks, self.book.best_bid().map(|p| p.as_ticks()))
-        {
-            let bid_drift = (rest_bid - book_bid).abs();
-            if bid_drift > 2 {
-                tracing::warn!(
-                    rest_bid_ticks = rest_bid,
-                    book_bid_ticks = book_bid,
-                    drift_ticks = bid_drift,
-                    "Bid drift exceeds threshold"
-                );
-                return true;
-            }
-        }
-
-        // Compare ask drift
-        if let (Some(rest_ask), Some(book_ask)) =
-            (rest_best_ask_ticks, self.book.best_ask().map(|p| p.as_ticks()))
-        {
-            let ask_drift = (rest_ask - book_ask).abs();
-            if ask_drift > 2 {
-                tracing::warn!(
-                    rest_ask_ticks = rest_ask,
-                    book_ask_ticks = book_ask,
-                    drift_ticks = ask_drift,
-                    "Ask drift exceeds threshold"
-                );
-                return true;
-            }
-        }
-
-        false
+    /// Immutable access to the underlying shared order book.
+    pub fn shared_book(&self) -> &Arc<Mutex<ArrayOrderBook>> {
+        &self.book
     }
 
-    /// Immutable access to the underlying order book.
-    pub fn book(&self) -> &ArrayOrderBook {
-        &self.book
+    /// Access the order book for reading (locks briefly).
+    /// For tests and backward compatibility.
+    pub fn book(&self) -> std::sync::MutexGuard<'_, ArrayOrderBook> {
+        self.book.lock().unwrap()
     }
 
     /// Whether the book has been initialized with at least one snapshot.
     pub fn is_book_ready(&self) -> bool {
-        self.book.is_initialized()
+        self.book.lock().unwrap().is_initialized()
     }
 
     /// Whether a REST re-snapshot is needed (exposed for testing).
@@ -288,6 +264,64 @@ impl BookMaintainer {
     fn needs_resnapshot(&self) -> bool {
         self.needs_resnapshot
     }
+}
+
+/// Compare REST snapshot BBO against the book's BBO.
+/// Returns true if drift exceeds 2 ticks on either side.
+fn check_drift(book: &ArrayOrderBook, rest: &RestOrderbookResult) -> bool {
+    let tick_size = book.tick_size();
+    if tick_size <= 0.0 {
+        return false;
+    }
+    let tick_size_recip = 1.0 / tick_size;
+
+    // Parse REST best bid
+    let rest_best_bid_ticks = rest
+        .b
+        .first()
+        .and_then(|l| l[0].parse::<f64>().ok())
+        .map(|p| (p * tick_size_recip).round() as i64);
+
+    // Parse REST best ask
+    let rest_best_ask_ticks = rest
+        .a
+        .first()
+        .and_then(|l| l[0].parse::<f64>().ok())
+        .map(|p| (p * tick_size_recip).round() as i64);
+
+    // Compare bid drift
+    if let (Some(rest_bid), Some(book_bid)) =
+        (rest_best_bid_ticks, book.best_bid().map(|p| p.as_ticks()))
+    {
+        let bid_drift = (rest_bid - book_bid).abs();
+        if bid_drift > 2 {
+            tracing::warn!(
+                rest_bid_ticks = rest_bid,
+                book_bid_ticks = book_bid,
+                drift_ticks = bid_drift,
+                "Bid drift exceeds threshold"
+            );
+            return true;
+        }
+    }
+
+    // Compare ask drift
+    if let (Some(rest_ask), Some(book_ask)) =
+        (rest_best_ask_ticks, book.best_ask().map(|p| p.as_ticks()))
+    {
+        let ask_drift = (rest_ask - book_ask).abs();
+        if ask_drift > 2 {
+            tracing::warn!(
+                rest_ask_ticks = rest_ask,
+                book_ask_ticks = book_ask,
+                drift_ticks = ask_drift,
+                "Ask drift exceeds threshold"
+            );
+            return true;
+        }
+    }
+
+    false
 }
 
 #[cfg(test)]
@@ -354,7 +388,7 @@ mod tests {
         assert!(maintainer.is_book_ready());
 
         // Metrics should be computable
-        let metrics = BookMetrics::compute(maintainer.book());
+        let metrics = BookMetrics::compute(&maintainer.book());
         assert!(metrics.is_some());
 
         let metrics = metrics.unwrap();
@@ -414,5 +448,25 @@ mod tests {
         // Book should be re-initialized with u=1
         assert!(maintainer.is_book_ready());
         assert_eq!(maintainer.book().last_update_id(), 1);
+    }
+
+    #[test]
+    fn test_shared_book_constructor() {
+        let book = Arc::new(Mutex::new(ArrayOrderBook::new(0.10, 0.001)));
+        let mut maintainer = BookMaintainer::with_shared_book(
+            Arc::clone(&book),
+            "https://api-demo.bybit.com".to_string(),
+            "BTCUSDT".to_string(),
+            30,
+        );
+
+        // Apply a snapshot via maintainer
+        let snapshot = make_snapshot_data(100);
+        maintainer.handle_orderbook_message("snapshot", &snapshot, 1000);
+
+        // Verify the shared book is updated
+        let guard = book.lock().unwrap();
+        assert!(guard.is_initialized());
+        assert!(guard.best_bid().is_some());
     }
 }
