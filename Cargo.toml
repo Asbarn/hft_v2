@@ -32,6 +32,9 @@ anyhow = "1.0"
 # Secrets
 dotenvy = "0.15"
 
+# Async utilities (CancellationToken for kill switch)
+tokio-util = { version = "0.7", features = ["rt"] }
+
 # Crypto auth (for REST API signing in future phases)
 hmac = "0.12"
 sha2 = "0.10"
