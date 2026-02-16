@@ -212,6 +212,42 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
         config.risk.price_velocity_sigma
     );
 
+    // Margin monitoring validation (RISK-11) -- only when present
+    if let Some(ref mc) = config.risk.margin {
+        ensure!(
+            mc.reduce_limits_im_rate >= 0.0 && mc.reduce_limits_im_rate <= 1.0,
+            "risk.margin.reduce_limits_im_rate must be in [0.0, 1.0], got {}",
+            mc.reduce_limits_im_rate
+        );
+        ensure!(
+            mc.cancel_unwind_im_rate >= mc.reduce_limits_im_rate
+                && mc.cancel_unwind_im_rate <= 1.0,
+            "risk.margin.cancel_unwind_im_rate must be in [{}, 1.0], got {}",
+            mc.reduce_limits_im_rate,
+            mc.cancel_unwind_im_rate
+        );
+        ensure!(
+            mc.emergency_flatten_im_rate >= mc.cancel_unwind_im_rate
+                && mc.emergency_flatten_im_rate <= 1.0,
+            "risk.margin.emergency_flatten_im_rate must be in [{}, 1.0], got {}",
+            mc.cancel_unwind_im_rate,
+            mc.emergency_flatten_im_rate
+        );
+        ensure!(
+            mc.reduce_limits_im_rate < mc.cancel_unwind_im_rate
+                && mc.cancel_unwind_im_rate < mc.emergency_flatten_im_rate,
+            "risk.margin thresholds must be strictly ordered: reduce ({}) < cancel ({}) < emergency ({})",
+            mc.reduce_limits_im_rate,
+            mc.cancel_unwind_im_rate,
+            mc.emergency_flatten_im_rate
+        );
+        ensure!(
+            mc.limit_reduction_factor > 0.0 && mc.limit_reduction_factor <= 1.0,
+            "risk.margin.limit_reduction_factor must be in (0.0, 1.0], got {}",
+            mc.limit_reduction_factor
+        );
+    }
+
     // Observability validation
     ensure!(
         config.observability.stats_interval_secs >= 1
@@ -320,6 +356,7 @@ mod tests {
                 max_price_deviation_ticks: 100,
                 price_velocity_window: 50,
                 price_velocity_sigma: 5.0,
+                margin: None,
             },
             observability: ObservabilityConfig {
                 stats_interval_secs: 5,

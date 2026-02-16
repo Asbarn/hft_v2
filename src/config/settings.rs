@@ -88,6 +88,29 @@ pub struct RiskConfig {
     pub price_velocity_window: usize,
     /// Sigma threshold for the price velocity circuit breaker.
     pub price_velocity_sigma: f64,
+    /// Margin monitoring configuration (RISK-11). Optional -- disabled if absent.
+    #[serde(default)]
+    pub margin: Option<MarginConfig>,
+}
+
+/// Margin monitoring configuration (RISK-11).
+///
+/// Defines IM rate thresholds for tiered risk response:
+/// - reduce_limits: halve effective position limits
+/// - cancel_unwind: cancel all quotes, begin unwinding
+/// - emergency_flatten: trigger kill switch
+///
+/// Thresholds must be ordered: reduce < cancel < emergency, all in [0.0, 1.0].
+#[derive(Debug, Clone, Deserialize)]
+pub struct MarginConfig {
+    /// IM rate threshold to start reducing position limits (e.g., 0.70).
+    pub reduce_limits_im_rate: f64,
+    /// IM rate threshold to cancel all quotes and begin unwinding (e.g., 0.85).
+    pub cancel_unwind_im_rate: f64,
+    /// IM rate threshold to trigger emergency flatten / kill switch (e.g., 0.95).
+    pub emergency_flatten_im_rate: f64,
+    /// Factor to multiply base max_position by when in ReduceLimits mode (e.g., 0.5 = halve).
+    pub limit_reduction_factor: f64,
 }
 
 /// Observability configuration for stats output.

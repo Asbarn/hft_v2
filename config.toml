@@ -69,6 +69,17 @@ price_velocity_window = 50
 # Price velocity circuit breaker: sigma threshold
 price_velocity_sigma = 5.0
 
+# --- Margin monitoring (RISK-11) ---
+[risk.margin]
+# IM rate threshold to reduce position limits (0.0-1.0)
+reduce_limits_im_rate = 0.70
+# IM rate threshold to cancel all quotes and begin unwinding
+cancel_unwind_im_rate = 0.85
+# IM rate threshold to trigger emergency flatten / kill switch
+emergency_flatten_im_rate = 0.95
+# Factor to multiply max_position by when in ReduceLimits mode (0.5 = halve)
+limit_reduction_factor = 0.5
+
 [observability]
 # Interval between periodic stats output (seconds, 1-60)
 stats_interval_secs = 5

@@ -449,6 +449,7 @@ mod tests {
             max_price_deviation_ticks: 100,
             price_velocity_window: 20,
             price_velocity_sigma: 3.0,
+            margin: None,
         }
     }
 
