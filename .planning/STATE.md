@@ -5,23 +5,23 @@
 See: .planning/PROJECT.md (updated 2026-02-15)
 
 **Core value:** The shared signal infrastructure computed once per tick and consumed by all strategies must be correct, fast, and zero-allocation -- everything else builds on this foundation
-**Current focus:** Phase 5 in progress -- Avellaneda-Stoikov pricing model and signal refinement
+**Current focus:** Phase 6 in progress -- Hardening and performance optimization
 
 ## Current Position
 
-Phase: 5 of 6 (Avellaneda-Stoikov and Signal Refinement) -- COMPLETE
-Plan: 3 of 3 in current phase (complete)
-Status: Phase 05 complete, all 3 plans done
-Last activity: 2026-02-16 -- Plan 05-02 complete: A-S integration into Strategy enum and engine (config-driven dispatch, 13 new validation tests)
+Phase: 6 of 6 (Hardening and Performance)
+Plan: 1 of 3 in current phase (2 remaining)
+Status: Phase 06 in progress -- Plan 01 complete
+Last activity: 2026-02-16 -- Plan 06-01 complete: SPSC thread separation with rtrb lock-free ring buffers, dedicated strategy std::thread, 328 tests passing
 
-Progress: [██████████] 94%
+Progress: [█████████░] 95%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 17
-- Average duration: 7.8 min
-- Total execution time: 2.20 hours
+- Total plans completed: 18
+- Average duration: 8.0 min
+- Total execution time: 2.38 hours
 
 **By Phase:**
 
@@ -32,10 +32,11 @@ Progress: [██████████] 94%
 | 03-market-maker | 3/3 | 26 min | 8.7 min |
 | 04-signals | 4/4 | 33 min | 8.3 min |
 | 05-avellaneda-stoikov | 3/3 | 21 min | 7.0 min |
+| 06-hardening | 1/3 | 11 min | 11.0 min |
 
 **Recent Trend:**
-- Last 5 plans: 04-04 (3 min), 05-01 (7 min), 05-03 (9 min), 05-02 (5 min)
-- Trend: A-S integration (2-task enum + engine wiring) completed in 5 min -- simplest plan in phase
+- Last 5 plans: 05-01 (7 min), 05-03 (9 min), 05-02 (5 min), 06-01 (11 min)
+- Trend: SPSC thread separation took 11 min (4 tasks, 11 files) -- most complex single plan in Phase 6
 
 *Updated after each plan completion*
 
@@ -122,6 +123,12 @@ Recent decisions affecting current work:
 - [05-03]: Optional wallet channel: only created when margin config exists, None for backward compatibility
 - [05-02]: on_tick() takes BookSignals param for all strategy variants -- FixedSpread ignores it, A-S uses vol/OFI/microprice
 - [05-02]: Config-driven strategy dispatch: match strategy_type string to construct enum variant, fallback to FixedSpread
+- [06-01]: Three SPSC buffers (feed->strategy, strategy->exec, exec->strategy) because rtrb is single-producer -- no cloning
+- [06-01]: Flat Copy HotPathEvent struct (all fields present, discriminant selects meaningful ones) for zero-allocation SPSC transfer
+- [06-01]: Spin-loop with std::hint::spin_loop() on strategy thread -- lowest latency, CPU pinning in Plan 02
+- [06-01]: Feed extracts BBO/microprice/imbalances under brief lock then pushes via SPSC -- strategy thread never touches book mutex
+- [06-01]: Paper fill simulation uses trade_volume_since_last delta (not direct TradeBuffer access) to avoid mutex on strategy thread
+- [06-01]: KillSwitch::active_flag() exposes Arc<AtomicBool> -- only shared mutable state between threads
 
 ### Pending Todos
 
@@ -136,5 +143,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-16
-Stopped at: Completed 05-02-PLAN.md (A-S integration: Strategy enum dispatch, on_tick with signals, config-driven init, 322 total tests). Phase 05 complete. Next: Phase 06 (performance optimization)
+Stopped at: Completed 06-01-PLAN.md (SPSC thread separation: rtrb lock-free ring buffers, dedicated strategy std::thread, 3 SPSC channels, 328 tests passing). Next: Plan 06-02 (CPU pinning)
 Resume file: None
