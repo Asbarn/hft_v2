@@ -461,6 +461,7 @@ mod tests {
             max_position_lots: 10,
             skew_factor: 0.5,
             tick_interval_ms: 100,
+            avellaneda_stoikov: None,
         }
     }
 

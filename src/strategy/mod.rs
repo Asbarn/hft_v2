@@ -1,5 +1,6 @@
 pub mod quote_intent;
 pub mod fixed_spread;
+pub mod avellaneda_stoikov;
 
 pub use quote_intent::QuoteIntent;
 pub use fixed_spread::FixedSpreadState;

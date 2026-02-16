@@ -21,9 +21,10 @@ pub struct Config {
 /// Strategy configuration for the quoting engine.
 #[derive(Debug, Clone, Deserialize)]
 pub struct StrategyConfig {
-    /// Strategy type identifier (validated to "fixed_spread" for now).
+    /// Strategy type identifier: "fixed_spread" or "avellaneda_stoikov".
     pub strategy_type: String,
     /// Fixed half-spread in ticks. The base distance from mid-price for each side.
+    #[serde(default)]
     pub half_spread_ticks: i64,
     /// Minimum spread floor in ticks. Quotes never tighter than this (MM-07).
     pub min_spread_ticks: i64,
@@ -34,9 +35,38 @@ pub struct StrategyConfig {
     pub max_position_lots: i64,
     /// Inventory skew factor in [0.0, 1.0]. Controls how aggressively quotes
     /// shift away from the overweight side.
+    #[serde(default)]
     pub skew_factor: f64,
     /// Strategy tick rate in milliseconds. How often the strategy recomputes quotes.
     pub tick_interval_ms: u64,
+    /// Avellaneda-Stoikov configuration (used when strategy_type = "avellaneda_stoikov").
+    #[serde(default)]
+    pub avellaneda_stoikov: Option<AsConfig>,
+}
+
+/// Avellaneda-Stoikov model configuration parameters.
+///
+/// Used when `strategy_type = "avellaneda_stoikov"`. Controls the A-S reservation
+/// price and optimal spread computation, dynamic gamma scaling, OFI skew, and
+/// end-of-session flattening.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AsConfig {
+    /// Base risk aversion parameter (gamma). Dynamically scaled by inventory ratio.
+    pub gamma_base: f64,
+    /// Maximum spread at session start (ticks). Used to derive kappa.
+    pub max_spread_ticks: f64,
+    /// OFI skew factor: how strongly log_ofi shifts reservation price (ticks per unit OFI).
+    pub ofi_skew_factor: f64,
+    /// Session duration in hours (for tau computation; 0.0 = infinite horizon).
+    pub session_duration_hours: f64,
+    /// Flattening threshold: start aggressive flattening when tau < this fraction.
+    pub flatten_threshold: f64,
+    /// Flattening factor: multiplier on gamma at session end.
+    pub flatten_factor: f64,
+    /// Kappa recomputation interval in seconds.
+    pub kappa_update_interval_secs: u64,
+    /// Minimum kappa floor (fallback when derivation fails).
+    pub kappa_min: f64,
 }
 
 /// Risk management configuration.

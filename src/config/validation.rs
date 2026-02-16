@@ -94,20 +94,74 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
 
     // Strategy validation
     ensure!(
-        config.strategy.strategy_type == "fixed_spread",
-        "strategy.strategy_type must be \"fixed_spread\", got \"{}\"",
+        config.strategy.strategy_type == "fixed_spread"
+            || config.strategy.strategy_type == "avellaneda_stoikov",
+        "strategy.strategy_type must be \"fixed_spread\" or \"avellaneda_stoikov\", got \"{}\"",
         config.strategy.strategy_type
     );
+
+    if config.strategy.strategy_type == "fixed_spread" {
+        ensure!(
+            config.strategy.half_spread_ticks > 0,
+            "strategy.half_spread_ticks must be > 0, got {}",
+            config.strategy.half_spread_ticks
+        );
+        ensure!(
+            config.strategy.min_spread_ticks > 0
+                && config.strategy.min_spread_ticks <= 2 * config.strategy.half_spread_ticks,
+            "strategy.min_spread_ticks must be > 0 and <= 2 * half_spread_ticks ({}), got {}",
+            2 * config.strategy.half_spread_ticks,
+            config.strategy.min_spread_ticks
+        );
+        ensure!(
+            config.strategy.skew_factor >= 0.0 && config.strategy.skew_factor <= 1.0,
+            "strategy.skew_factor must be in [0.0, 1.0], got {}",
+            config.strategy.skew_factor
+        );
+    }
+
+    if config.strategy.strategy_type == "avellaneda_stoikov" {
+        ensure!(
+            config.strategy.avellaneda_stoikov.is_some(),
+            "strategy.avellaneda_stoikov section is required when strategy_type = \"avellaneda_stoikov\""
+        );
+        if let Some(ref as_cfg) = config.strategy.avellaneda_stoikov {
+            ensure!(
+                as_cfg.gamma_base > 0.0,
+                "strategy.avellaneda_stoikov.gamma_base must be > 0, got {}",
+                as_cfg.gamma_base
+            );
+            ensure!(
+                as_cfg.max_spread_ticks > 0.0,
+                "strategy.avellaneda_stoikov.max_spread_ticks must be > 0, got {}",
+                as_cfg.max_spread_ticks
+            );
+            ensure!(
+                as_cfg.session_duration_hours >= 0.0,
+                "strategy.avellaneda_stoikov.session_duration_hours must be >= 0, got {}",
+                as_cfg.session_duration_hours
+            );
+            ensure!(
+                as_cfg.flatten_threshold >= 0.0 && as_cfg.flatten_threshold <= 1.0,
+                "strategy.avellaneda_stoikov.flatten_threshold must be in [0.0, 1.0], got {}",
+                as_cfg.flatten_threshold
+            );
+            ensure!(
+                as_cfg.flatten_factor >= 0.0,
+                "strategy.avellaneda_stoikov.flatten_factor must be >= 0, got {}",
+                as_cfg.flatten_factor
+            );
+            ensure!(
+                as_cfg.kappa_min > 0.0,
+                "strategy.avellaneda_stoikov.kappa_min must be > 0, got {}",
+                as_cfg.kappa_min
+            );
+        }
+    }
+
     ensure!(
-        config.strategy.half_spread_ticks > 0,
-        "strategy.half_spread_ticks must be > 0, got {}",
-        config.strategy.half_spread_ticks
-    );
-    ensure!(
-        config.strategy.min_spread_ticks > 0
-            && config.strategy.min_spread_ticks <= 2 * config.strategy.half_spread_ticks,
-        "strategy.min_spread_ticks must be > 0 and <= 2 * half_spread_ticks ({}), got {}",
-        2 * config.strategy.half_spread_ticks,
+        config.strategy.min_spread_ticks > 0,
+        "strategy.min_spread_ticks must be > 0, got {}",
         config.strategy.min_spread_ticks
     );
     ensure!(
@@ -119,11 +173,6 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
         config.strategy.max_position_lots > 0,
         "strategy.max_position_lots must be > 0, got {}",
         config.strategy.max_position_lots
-    );
-    ensure!(
-        config.strategy.skew_factor >= 0.0 && config.strategy.skew_factor <= 1.0,
-        "strategy.skew_factor must be in [0.0, 1.0], got {}",
-        config.strategy.skew_factor
     );
     ensure!(
         config.strategy.tick_interval_ms >= 50 && config.strategy.tick_interval_ms <= 1000,
@@ -262,6 +311,7 @@ mod tests {
                 max_position_lots: 100,
                 skew_factor: 0.5,
                 tick_interval_ms: 100,
+                avellaneda_stoikov: None,
             },
             risk: RiskConfig {
                 aggregate_max_position_lots: 100,
@@ -546,7 +596,7 @@ mod tests {
         let err = validate(&config).unwrap_err();
         assert!(
             err.to_string()
-                .contains("strategy_type must be \"fixed_spread\""),
+                .contains("strategy_type must be \"fixed_spread\" or \"avellaneda_stoikov\""),
             "unexpected error: {err}"
         );
     }
