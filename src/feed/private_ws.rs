@@ -7,6 +7,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::protocol::Message;
 
+use crate::risk::margin_monitor::WalletData;
+
 type HmacSha256 = Hmac<Sha256>;
 
 /// Order status update received from the private WebSocket.
@@ -80,8 +82,11 @@ fn build_auth_message(api_key: &str, api_secret: &str) -> String {
     .to_string()
 }
 
-/// Connect to the Bybit private WebSocket, authenticate, subscribe to order updates,
-/// and forward OrderUpdate messages via the provided channel.
+/// Connect to the Bybit private WebSocket, authenticate, subscribe to order and wallet updates,
+/// and forward messages via the provided channels.
+///
+/// The `wallet_tx` parameter is optional for backward compatibility. When `Some`, the "wallet"
+/// topic is subscribed alongside "order.linear" and WalletData messages are forwarded.
 ///
 /// On disconnect or error, returns so the caller can reconnect (same pattern as public feed).
 pub async fn connect_private_ws(
@@ -89,6 +94,7 @@ pub async fn connect_private_ws(
     api_key: &str,
     api_secret: &str,
     order_tx: UnboundedSender<OrderUpdate>,
+    wallet_tx: Option<UnboundedSender<WalletData>>,
 ) -> Result<()> {
     // 1. Connect
     let (ws_stream, response) = connect_async(ws_url).await?;
@@ -146,13 +152,18 @@ pub async fn connect_private_ws(
         }
     }
 
-    // 4. Subscribe to order.linear
+    // 4. Subscribe to order.linear (and wallet if wallet_tx provided)
+    let sub_topics: Vec<&str> = if wallet_tx.is_some() {
+        vec!["order.linear", "wallet"]
+    } else {
+        vec!["order.linear"]
+    };
     let sub_msg = serde_json::json!({
         "op": "subscribe",
-        "args": ["order.linear"]
+        "args": sub_topics
     })
     .to_string();
-    tracing::info!("Subscribing to order.linear");
+    tracing::info!(topics = ?sub_topics, "Subscribing to private WS topics");
     sink.send(Message::text(sub_msg)).await?;
 
     // 5. Message loop: parse incoming messages, extract OrderUpdate, forward via channel
@@ -171,10 +182,30 @@ pub async fn connect_private_ws(
                         continue;
                     }
 
-                    // Order updates
-                    if let Some(topic) = &parsed.topic
-                        && topic == "order.linear"
-                            && let Some(data_array) = parsed.data {
+                    // Topic-based message routing
+                    if let Some(topic) = &parsed.topic {
+                        if topic == "wallet" {
+                            // Wallet margin updates (RISK-11)
+                            if let Some(data_array) = parsed.data {
+                                for item in data_array {
+                                    match serde_json::from_value::<WalletData>(item) {
+                                        Ok(wallet_data) => {
+                                            if let Some(ref tx) = wallet_tx {
+                                                let _ = tx.send(wallet_data);
+                                            }
+                                        }
+                                        Err(e) => {
+                                            tracing::warn!(
+                                                error = %e,
+                                                "Failed to parse WalletData from private WS"
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        } else if topic == "order.linear" {
+                            // Order updates
+                            if let Some(data_array) = parsed.data {
                                 for item in data_array {
                                     match serde_json::from_value::<OrderUpdate>(item) {
                                         Ok(update) => {
@@ -198,6 +229,8 @@ pub async fn connect_private_ws(
                                     }
                                 }
                             }
+                        }
+                    }
                 }
             }
             Ok(Message::Ping(data)) => {

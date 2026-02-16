@@ -109,6 +109,7 @@ async fn main() -> Result<()> {
                     &private_api_key,
                     &private_api_secret,
                     private_order_tx.clone(),
+                    None, // wallet_tx: wired in Task 3 via engine
                 )
                 .await
                 {
