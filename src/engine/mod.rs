@@ -164,6 +164,7 @@ pub async fn run_strategy_loop(
     let mut last_signals: Option<BookSignals> = None;
     let mut last_trade_check_ms: u64 = 0;
     let mut last_warmup_log = std::time::Instant::now();
+    let mut warmup_logged_once = false;
 
     // Create a dummy receiver for paper mode (never yields)
     let (_, mut dummy_rx) = tokio::sync::mpsc::unbounded_channel::<OrderUpdate>();
@@ -255,13 +256,14 @@ pub async fn run_strategy_loop(
 
                 // d. Warmup gate: skip strategy tick if signals not warm
                 if !signals.all_warm {
-                    if last_warmup_log.elapsed().as_secs() >= 5 {
+                    if !warmup_logged_once || last_warmup_log.elapsed().as_secs() >= 5 {
                         tracing::info!(
                             vol_fast_warm = signal_engine.is_vol_fast_warm(),
                             vol_slow_warm = signal_engine.is_vol_slow_warm(),
                             "Warming up signal estimators -- skipping strategy tick"
                         );
                         last_warmup_log = std::time::Instant::now();
+                        warmup_logged_once = true;
                     }
                     last_signals = Some(signals);
                     last_mid_price = Some(metrics.mid_price);
