@@ -907,4 +907,129 @@ mod tests {
         assert_eq!(HotPathEventType::FillUpdate as u8, 3);
         assert_eq!(HotPathEventType::Shutdown as u8, 255);
     }
+
+    /// Verify that the hot-path computation (signal -> strategy -> risk) makes
+    /// zero heap allocations. This is the core performance guarantee of the
+    /// SPSC architecture: all data flows through Copy types on pre-allocated
+    /// buffers with no dynamic allocation.
+    ///
+    /// Run with: `cargo test --features count-alloc test_hot_path_zero_allocation`
+    #[test]
+    #[cfg(feature = "count-alloc")]
+    fn test_hot_path_zero_allocation() {
+        use crate::config::settings::{
+            BookConfig, RiskConfig, SignalsConfig, StrategyConfig,
+        };
+
+        // 1. Pre-initialize all components (allocation allowed during setup)
+        let signals_config = SignalsConfig {
+            ewma_fast_lambda: 0.86,
+            ewma_slow_lambda: 0.94,
+        };
+        let strategy_config = StrategyConfig {
+            strategy_type: "fixed_spread".to_string(),
+            half_spread_ticks: 5,
+            min_spread_ticks: 3,
+            order_qty_lots: 1,
+            max_position_lots: 100,
+            skew_factor: 0.5,
+            tick_interval_ms: 100,
+            avellaneda_stoikov: None,
+        };
+        let risk_config = RiskConfig {
+            aggregate_max_position_lots: 100,
+            max_daily_loss_ticks: 10000,
+            max_order_size_lots: 10,
+            max_price_deviation_ticks: 100,
+            price_velocity_window: 50,
+            price_velocity_sigma: 5.0,
+            margin: None,
+        };
+        let book_config = BookConfig {
+            stale_threshold_secs: 5,
+            comparison_interval_secs: 30,
+        };
+
+        let mut signal_engine = SignalEngine::new(&signals_config);
+        let mut strategy = Strategy::FixedSpread(FixedSpreadState::new());
+        let mut risk_manager = RiskManager::new(
+            &risk_config,
+            &strategy_config,
+            &book_config,
+            KillSwitch::new(),
+        );
+
+        // 2. Warm up signal engine (EWMA needs warmup: slow lambda=0.94 needs 17 returns = 18 observations)
+        for i in 0..20 {
+            let _ = signal_engine.update_from_data(
+                100000.0 + i as f64,      // microprice
+                1000000 + i,              // mid_ticks
+                999999 + i,               // bid_price_ticks
+                100,                      // bid_qty
+                1000001 + i,              // ask_price_ticks
+                100,                      // ask_qty
+                0.1,                      // imbalance_5
+                0.05,                     // imbalance_10
+                Some(0.0001),             // funding_rate
+                Some(1700000000000),      // next_funding_time
+            );
+        }
+
+        // 3. Create test data (on the stack, no allocation)
+        let mid_ticks: i64 = 1000010;
+        let bid_price_ticks: i64 = 1000009;
+        let ask_price_ticks: i64 = 1000011;
+        let bid_qty: u64 = 100;
+        let ask_qty: u64 = 100;
+        let microprice: f64 = 100001.0;
+        let spread_ticks: i64 = 2;
+        let imbalance_5: f64 = 0.1;
+        let imbalance_10: f64 = 0.05;
+
+        // 4. Measure allocations during the hot-path computation
+        let (counts, _) = alloc_counter::count_alloc(|| {
+            // Signal computation
+            let signals = signal_engine.update_from_data(
+                microprice,
+                mid_ticks,
+                bid_price_ticks,
+                bid_qty,
+                ask_price_ticks,
+                ask_qty,
+                imbalance_5,
+                imbalance_10,
+                None,  // no funding update on this tick
+                None,
+            );
+
+            // Construct BookMetrics (stack-only)
+            let metrics = BookMetrics {
+                mid_price: Price::from_ticks(mid_ticks),
+                microprice,
+                spread_ticks,
+                imbalance: imbalance_5,
+            };
+
+            // Strategy tick
+            let intent = strategy.on_tick(&metrics, &signals, 0, &strategy_config);
+
+            // Risk check
+            let _ = risk_manager.check_quote(
+                &intent,
+                metrics.mid_price,
+                0,
+                false,
+            );
+
+            // Prevent optimizer elision
+            std::hint::black_box(&intent);
+        });
+
+        assert_eq!(
+            counts.0, 0,
+            "Hot path allocated {} times on the heap (expected 0). \
+             Check for format!(), String, Vec, Box, or tracing string interpolation.",
+            counts.0
+        );
+    }
 }

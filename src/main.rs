@@ -4,6 +4,8 @@ use anyhow::Result;
 use tokio::time::Duration;
 
 use hft_v2::book::book::ArrayOrderBook;
+use hft_v2::engine::state::PersistedState;
+use hft_v2::execution::rest_client::BybitRestClient;
 use hft_v2::feed::health::FeedHealthMonitor;
 use hft_v2::feed::private_ws::{connect_private_ws, OrderUpdate};
 use hft_v2::feed::TradeBuffer;
@@ -49,8 +51,9 @@ async fn main() -> Result<()> {
         tracing::info!("Starting in PAPER TRADING mode -- no real orders will be submitted");
     }
 
-    // 7. Ensure data directory exists for trade log
+    // 7. Ensure data directories exist
     std::fs::create_dir_all(&config.paper.trade_log_dir)?;
+    std::fs::create_dir_all(&config.persistence.state_dir)?;
 
     // 8. Create shared state
     let kill_switch = KillSwitch::new();
@@ -154,11 +157,66 @@ async fn main() -> Result<()> {
         });
     }
 
-    // 13. Spawn strategy thread on dedicated std::thread
+    // 13. Crash recovery: load persisted state and reconcile with exchange
+    let symbol = config.symbol.name.clone();
+    let rest_client_for_recovery: Option<BybitRestClient> = if !is_paper_mode {
+        let api_key = creds.api_key.as_deref().unwrap_or("");
+        let api_secret = creds.api_secret.as_deref().unwrap_or("");
+        Some(BybitRestClient::new(
+            config.exchange.rest_url.clone(),
+            api_key.to_string(),
+            api_secret.to_string(),
+            config.exchange.recv_window_ms,
+        ))
+    } else {
+        None
+    };
+
+    let initial_state = if !is_paper_mode {
+        // Live mode: recover state from disk and reconcile with exchange
+        let rc = rest_client_for_recovery.as_ref().unwrap();
+        match hft_v2::engine::recovery::recover_state(&config, rc, &symbol).await {
+            Ok(state) => {
+                tracing::info!(
+                    position = state.position_lots,
+                    pnl = state.realized_pnl_ticks,
+                    "State recovered and reconciled"
+                );
+                state
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "Recovery failed, starting fresh");
+                PersistedState::new(&symbol)
+            }
+        }
+    } else {
+        // Paper mode: try to load previous paper session, or start fresh
+        PersistedState::load(&config.persistence.state_dir).unwrap_or_else(|_| {
+            tracing::info!("No persisted paper state, starting fresh");
+            PersistedState::new(&symbol)
+        })
+    };
+
+    // 14. DCP activation (live mode only, after private WS connects)
+    if !is_paper_mode && config.exchange.dcp_window_secs > 0 {
+        if let Some(ref rc) = rest_client_for_recovery {
+            match rc.set_dcp(config.exchange.dcp_window_secs).await {
+                Ok(()) => tracing::info!(
+                    window_secs = config.exchange.dcp_window_secs,
+                    "Bybit DCP configured"
+                ),
+                Err(e) => tracing::warn!(
+                    error = %e,
+                    "Failed to configure DCP (orders will NOT auto-cancel on disconnect)"
+                ),
+            }
+        }
+    }
+
+    // 15. Spawn strategy thread on dedicated std::thread
     let strategy_kill_active = kill_switch.active_flag();
     let strategy_config = config.clone();
     let strategy_epoch = epoch;
-    let initial_state = hft_v2::engine::state::PersistedState::new(&config.symbol.name);
     let strategy_handle = std::thread::Builder::new()
         .name("strategy-hot".to_string())
         .spawn(move || {

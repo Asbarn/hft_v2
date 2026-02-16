@@ -152,11 +152,13 @@ pub async fn connect_private_ws(
         }
     }
 
-    // 4. Subscribe to order.linear (and wallet if wallet_tx provided)
+    // 4. Subscribe to order.linear, dcp (and wallet if wallet_tx provided)
+    // DCP subscription is required for the DCP REST endpoint to work.
+    // The server sends periodic DCP heartbeats confirming it's active.
     let sub_topics: Vec<&str> = if wallet_tx.is_some() {
-        vec!["order.linear", "wallet"]
+        vec!["order.linear", "dcp", "wallet"]
     } else {
-        vec!["order.linear"]
+        vec!["order.linear", "dcp"]
     };
     let sub_msg = serde_json::json!({
         "op": "subscribe",
@@ -203,6 +205,9 @@ pub async fn connect_private_ws(
                                     }
                                 }
                             }
+                        } else if topic == "dcp" || topic == "dcp.heartbeat" {
+                            // DCP heartbeat -- server confirming DCP is active
+                            tracing::debug!("DCP heartbeat received");
                         } else if topic == "order.linear" {
                             // Order updates
                             if let Some(data_array) = parsed.data {

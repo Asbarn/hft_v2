@@ -186,6 +186,18 @@ pub struct WalletBalance {
     pub equity: f64,
 }
 
+/// Request body for POST /v5/order/disconnected-cancel-all (DCP).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DcpRequest {
+    pub time_window: u64,
+}
+
+/// Response result from POST /v5/order/disconnected-cancel-all.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DcpResponse {}
+
 /// Response result from POST /v5/order/cancel-all.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -423,6 +435,50 @@ impl BybitRestClient {
             symbol = symbol,
             cancelled_count = response.result.list.len(),
             "All orders cancelled for {}", symbol
+        );
+
+        Ok(())
+    }
+
+    /// Configure Bybit Disconnect Cancel All (DCP).
+    ///
+    /// POST /v5/order/disconnected-cancel-all
+    /// When the private WebSocket disconnects for longer than `time_window` seconds,
+    /// all resting orders are automatically cancelled by the exchange server.
+    /// This is a server-side safety net for connectivity failures.
+    pub async fn set_dcp(&self, time_window: u64) -> Result<()> {
+        let request = DcpRequest { time_window };
+        let timestamp = crate::feed::clock::server_time_ms();
+        let body = serde_json::to_string(&request)?;
+        let signature = self.sign(timestamp, &body);
+
+        let resp = self
+            .client
+            .post(format!(
+                "{}/v5/order/disconnected-cancel-all",
+                self.base_url
+            ))
+            .header("X-BAPI-API-KEY", &self.api_key)
+            .header("X-BAPI-TIMESTAMP", timestamp.to_string())
+            .header("X-BAPI-SIGN", &signature)
+            .header("X-BAPI-RECV-WINDOW", self.recv_window.to_string())
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .await?;
+
+        let response: ApiResponse<DcpResponse> = resp.json().await?;
+        if response.ret_code != 0 {
+            return Err(anyhow!(
+                "set_dcp failed: retCode={}, retMsg={}",
+                response.ret_code,
+                response.ret_msg
+            ));
+        }
+
+        tracing::info!(
+            time_window = time_window,
+            "Bybit DCP configured (disconnect-cancel-all)"
         );
 
         Ok(())
@@ -732,5 +788,56 @@ mod tests {
         assert_eq!(resp.result.list[0].symbol, "BTCUSDT");
         assert_eq!(resp.result.list[0].side, "Buy");
         assert_eq!(resp.result.list[0].size, "0.001");
+    }
+
+    #[test]
+    fn test_dcp_request_serialization() {
+        let request = DcpRequest { time_window: 10 };
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(json.contains("\"timeWindow\":10"));
+        assert!(!json.contains("\"time_window\""));
+    }
+
+    #[test]
+    fn test_dcp_response_deserialization() {
+        let json = r#"{
+            "retCode": 0,
+            "retMsg": "OK",
+            "result": {},
+            "time": 1700000000000
+        }"#;
+
+        let resp: ApiResponse<DcpResponse> = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.ret_code, 0);
+        assert_eq!(resp.ret_msg, "OK");
+    }
+
+    #[test]
+    fn test_open_order_info_deserialization() {
+        let json = r#"{
+            "retCode": 0,
+            "retMsg": "OK",
+            "result": {
+                "list": [{
+                    "orderId": "abc123",
+                    "orderLinkId": "link_1",
+                    "symbol": "BTCUSDT",
+                    "side": "Buy",
+                    "orderType": "Limit",
+                    "price": "69000.00",
+                    "qty": "0.001",
+                    "cumExecQty": "0",
+                    "orderStatus": "New"
+                }]
+            },
+            "time": 1700000000000
+        }"#;
+
+        let resp: ApiResponse<OpenOrderListResult> = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.ret_code, 0);
+        assert_eq!(resp.result.list.len(), 1);
+        assert_eq!(resp.result.list[0].order_id, "abc123");
+        assert_eq!(resp.result.list[0].order_status, "New");
+        assert_eq!(resp.result.list[0].price, "69000.00");
     }
 }
