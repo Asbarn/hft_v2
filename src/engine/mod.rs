@@ -30,7 +30,275 @@ use crate::signals::book_imbalance::compute_imbalance_n;
 use crate::signals::{BookSignals, SignalEngine};
 use crate::strategy::{AvellanedaStoikovState, FixedSpreadState, Strategy};
 
-/// Run the main strategy event loop.
+/// Run the execution consumer on the tokio runtime (Phase 6 SPSC architecture).
+///
+/// Polls the QuoteCommand SPSC for commands from the strategy thread, dispatches
+/// them to the exchange via QuoteManager + ExecutionEngine (live mode), and pushes
+/// FillUpdate/WalletUpdate events back to the strategy thread via the feedback SPSC.
+///
+/// In paper mode, this function simply drains commands without sending to exchange
+/// (the strategy thread handles paper fills internally).
+#[allow(clippy::too_many_arguments)]
+pub async fn run_execution_consumer(
+    mut command_consumer: rtrb::Consumer<hot_path::QuoteCommand>,
+    mut feedback_producer: rtrb::Producer<hot_path::HotPathEvent>,
+    config: &Config,
+    creds: &Credentials,
+    symbol: String,
+    kill_switch: KillSwitch,
+    mut order_rx: Option<tokio::sync::mpsc::UnboundedReceiver<OrderUpdate>>,
+    mut wallet_rx: Option<tokio::sync::mpsc::UnboundedReceiver<WalletData>>,
+    epoch: std::time::Instant,
+) -> Result<()> {
+    let is_paper_mode = config.paper.mode == "paper";
+    let api_key = creds.api_key.as_deref().unwrap_or("");
+    let api_secret = creds.api_secret.as_deref().unwrap_or("");
+    let tick_size = config.symbol.tick_size;
+    let lot_size = config.symbol.lot_size;
+
+    // Live mode components
+    let mut rest_client: Option<BybitRestClient> = None;
+    let mut execution_engine: Option<ExecutionEngine> = None;
+    let mut quote_manager: Option<QuoteManager> = None;
+    let mut reconciler: Option<Reconciler> = None;
+
+    if !is_paper_mode {
+        let rc = BybitRestClient::new(
+            config.exchange.rest_url.clone(),
+            api_key.to_string(),
+            api_secret.to_string(),
+            config.exchange.recv_window_ms,
+        );
+
+        execution_engine = Some(ExecutionEngine::new(
+            BybitRestClient::new(
+                config.exchange.rest_url.clone(),
+                api_key.to_string(),
+                api_secret.to_string(),
+                config.exchange.recv_window_ms,
+            ),
+            symbol.clone(),
+            tick_size,
+            lot_size,
+            config.execution.create_rate_limit,
+            config.execution.amend_rate_limit,
+            config.execution.cancel_rate_limit,
+        ));
+
+        quote_manager = Some(QuoteManager::new(symbol.clone(), tick_size, lot_size));
+
+        let mut recon = Reconciler::new(config.execution.reconciliation_interval_secs);
+
+        // Query initial position from exchange
+        match rc.get_positions(&symbol).await {
+            Ok(positions) => {
+                let initial_pos = parse_exchange_position(&positions, &symbol);
+                recon.reset_position(initial_pos);
+                tracing::info!(
+                    position = initial_pos,
+                    symbol = %symbol,
+                    "[exec] Initial position loaded from exchange"
+                );
+            }
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    "[exec] Failed to query initial position, starting at 0"
+                );
+            }
+        }
+
+        reconciler = Some(recon);
+        rest_client = Some(rc);
+    }
+
+    // Create dummy receivers for modes that don't need them (never yields)
+    let (_, mut dummy_rx) = tokio::sync::mpsc::unbounded_channel::<OrderUpdate>();
+    let (_, mut dummy_wallet_rx) = tokio::sync::mpsc::unbounded_channel::<WalletData>();
+
+    let mode_str = if is_paper_mode { "PAPER" } else { "LIVE" };
+    tracing::info!(
+        symbol = %symbol,
+        mode = mode_str,
+        "[exec] Execution consumer started"
+    );
+
+    let cancel_token = kill_switch.cancel_token();
+    let mut poll_interval = interval(Duration::from_millis(1));
+
+    loop {
+        let rx = if let Some(ref mut real_rx) = order_rx {
+            real_rx
+        } else {
+            &mut dummy_rx
+        };
+
+        let wrx = if let Some(ref mut real_wrx) = wallet_rx {
+            real_wrx
+        } else {
+            &mut dummy_wallet_rx
+        };
+
+        tokio::select! {
+            _ = cancel_token.cancelled() => {
+                tracing::info!("[exec] Kill switch cancellation received");
+                if !is_paper_mode
+                    && let Some(ref rc) = rest_client {
+                        tracing::info!("[exec] Cancelling all orders");
+                        if let Err(e) = rc.cancel_all_orders(&symbol).await {
+                            tracing::error!(error = %e, "[exec] Failed to cancel all orders during shutdown");
+                        }
+                    }
+                break;
+            }
+
+            _ = poll_interval.tick() => {
+                // Poll command SPSC for QuoteCommands from strategy thread
+                while let Ok(cmd) = command_consumer.pop() {
+                    if is_paper_mode {
+                        // Paper mode: commands are consumed but not sent to exchange
+                        // (strategy thread handles paper fills internally)
+                        continue;
+                    }
+
+                    match cmd.command_type {
+                        hot_path::QuoteCommandType::UpdateQuotes => {
+                            // Convert ticks back to Price for QuoteIntent
+                            let bid_price = if cmd.bid_price_ticks != 0 {
+                                Some(Price::from_ticks(cmd.bid_price_ticks))
+                            } else {
+                                None
+                            };
+                            let ask_price = if cmd.ask_price_ticks != 0 {
+                                Some(Price::from_ticks(cmd.ask_price_ticks))
+                            } else {
+                                None
+                            };
+
+                            let intent = crate::strategy::QuoteIntent {
+                                bid_price,
+                                bid_qty: Quantity::from_raw(cmd.bid_qty_lots),
+                                ask_price,
+                                ask_qty: Quantity::from_raw(cmd.ask_qty_lots),
+                            };
+
+                            let qm = quote_manager.as_mut().unwrap();
+                            let ee = execution_engine.as_mut().unwrap();
+
+                            // Get current BBO for reconciliation
+                            // Note: We don't have the book reference here anymore.
+                            // Use the intent prices as best estimate for bid/ask.
+                            if let Err(e) = qm.reconcile(&intent, ee, bid_price, ask_price).await {
+                                tracing::warn!(error = %e, "[exec] Quote reconciliation error");
+                            }
+
+                            // Periodic position reconciliation (self-throttled)
+                            let recon = reconciler.as_mut().unwrap();
+                            let rc = rest_client.as_ref().unwrap();
+                            if let Err(e) = recon.reconcile(rc, &symbol).await {
+                                tracing::warn!(error = %e, "[exec] Position reconciliation error");
+                            }
+                        }
+                        hot_path::QuoteCommandType::CancelAll => {
+                            if let Some(ref rc) = rest_client {
+                                if let Err(e) = rc.cancel_all_orders(&symbol).await {
+                                    tracing::error!(error = %e, "[exec] Failed to cancel all orders");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Some(order_update) = rx.recv() => {
+                // Private WS order/fill update (live mode only)
+                if is_paper_mode {
+                    continue;
+                }
+
+                let qm = quote_manager.as_mut().unwrap();
+
+                // Update QuoteManager resting state
+                qm.on_order_update(
+                    &order_update.order_link_id,
+                    &order_update.order_status,
+                );
+
+                // Process fills
+                if order_update.order_status == "Filled"
+                    || order_update.order_status == "PartiallyFilled"
+                {
+                    let cum_exec_qty: f64 = order_update.cum_exec_qty.parse().unwrap_or(0.0);
+                    let fill_qty_lots = (cum_exec_qty / lot_size).round() as u64;
+
+                    if fill_qty_lots > 0 {
+                        let side = if order_update.side == "Buy" {
+                            Side::Buy
+                        } else {
+                            Side::Sell
+                        };
+
+                        let avg_price: f64 = order_update.avg_price.parse().unwrap_or(0.0);
+
+                        tracing::info!(
+                            order_link_id = %order_update.order_link_id,
+                            side = %order_update.side,
+                            status = %order_update.order_status,
+                            cum_exec_qty = cum_exec_qty,
+                            avg_price = avg_price,
+                            "[exec] Fill received"
+                        );
+
+                        if order_update.order_status == "Filled" {
+                            reconciler.as_mut().unwrap().update_position(side, Quantity::from_raw(fill_qty_lots));
+                        }
+
+                        // Push FillUpdate back to strategy thread via feedback SPSC
+                        let fill_event = hot_path::HotPathEvent {
+                            event_type: hot_path::HotPathEventType::FillUpdate,
+                            timestamp_ns: epoch.elapsed().as_nanos() as u64,
+                            fill_side: if side == Side::Buy { 0 } else { 1 },
+                            fill_qty_lots,
+                            ..Default::default()
+                        };
+                        let _ = feedback_producer.push(fill_event);
+                    }
+                } else if order_update.order_status == "Rejected" {
+                    tracing::warn!(
+                        order_link_id = %order_update.order_link_id,
+                        "[exec] Order rejected by exchange"
+                    );
+                }
+            }
+
+            Some(wallet_data) = wrx.recv() => {
+                // Wallet margin update from private WS -- push to strategy thread
+                let im_rate: f64 = wallet_data.account_im_rate.parse().unwrap_or(0.0);
+                let mm_rate: f64 = wallet_data.account_mm_rate.parse().unwrap_or(0.0);
+
+                tracing::debug!(
+                    im_rate = im_rate,
+                    mm_rate = mm_rate,
+                    "[exec] Wallet margin update, forwarding to strategy"
+                );
+
+                let wallet_event = hot_path::HotPathEvent {
+                    event_type: hot_path::HotPathEventType::WalletUpdate,
+                    timestamp_ns: epoch.elapsed().as_nanos() as u64,
+                    im_rate,
+                    mm_rate,
+                    ..Default::default()
+                };
+                let _ = feedback_producer.push(wallet_event);
+            }
+        }
+    }
+
+    tracing::info!("[exec] Execution consumer shutdown complete");
+    Ok(())
+}
+
+/// Run the main strategy event loop (legacy, pre-Phase 6).
 ///
 /// Wires together: feed (shared book) -> signals -> strategy -> risk gate -> execution.
 /// Supports both paper and live modes:
@@ -39,6 +307,9 @@ use crate::strategy::{AvellanedaStoikovState, FixedSpreadState, Strategy};
 ///
 /// This function runs until the kill switch fires (from any source: SIGINT, stale data,
 /// daily loss, price velocity) or an unrecoverable error occurs.
+///
+/// DEPRECATED: Use strategy_hot_loop + run_execution_consumer for Phase 6+ architecture.
+#[deprecated(note = "Use strategy_hot_loop + run_execution_consumer for Phase 6+ SPSC architecture")]
 #[allow(clippy::too_many_arguments)]
 pub async fn run_strategy_loop(
     config: &Config,
