@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-02-15)
 ## Current Position
 
 Phase: 4 of 6 (Paper Trading and Signals)
-Plan: 1 of 3 in current phase (complete)
+Plan: 2 of 3 in current phase (complete)
 Status: In progress
-Last activity: 2026-02-16 -- Plan 04-01 complete: Signal engine (OFI, EWMA vol, imbalance, funding, BookSignals)
+Last activity: 2026-02-16 -- Plan 04-02 complete: Paper trading engine (shadow orders, fill sim, P&L, trade log, PaperConfig)
 
-Progress: [████████░░] 69%
+Progress: [████████░░] 75%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 11
-- Average duration: 8.0 min
-- Total execution time: 1.5 hours
+- Total plans completed: 12
+- Average duration: 8.4 min
+- Total execution time: 1.7 hours
 
 **By Phase:**
 
@@ -30,11 +30,11 @@ Progress: [████████░░] 69%
 | 01-foundation | 3/3 | 13 min | 4.3 min |
 | 02-order-book | 4/4 | 40 min | 10.0 min |
 | 03-market-maker | 3/3 | 26 min | 8.7 min |
-| 04-signals | 1/3 | 10 min | 10.0 min |
+| 04-signals | 2/3 | 23 min | 11.5 min |
 
 **Recent Trend:**
-- Last 5 plans: 03-01 (5 min), 03-02 (4 min), 03-03 (17 min), 04-01 (10 min)
-- Trend: Signal infrastructure plan on par with typical module plans; TDD approach efficient
+- Last 5 plans: 03-02 (4 min), 03-03 (17 min), 04-01 (10 min), 04-02 (13 min)
+- Trend: Phase 4 plans averaging ~12 min due to more complex cross-cutting changes and pre-existing fix overhead
 
 *Updated after each plan completion*
 
@@ -97,6 +97,11 @@ Recent decisions affecting current work:
 - [04-01]: EWMA warmup count = ceil(1/(1-lambda)): lambda=0.86 needs 8 returns, lambda=0.94 needs 17
 - [04-01]: Log-OFI uses ln(1+qty) to dampen extreme order sizes while preserving sign
 - [04-01]: BookSignals all_warm = false until both EWMA estimators (fast + slow) report is_warm()
+- [04-02]: Exact price matching for fill sim (most conservative for L2 aggregated depth)
+- [04-02]: Fill threshold = queue_ahead / fill_probability -- deterministic, not stochastic
+- [04-02]: P&L in ticks (i64) to avoid f64 drift, matching risk module daily_pnl_ticks pattern
+- [04-02]: TradeLogger flushes every 100 entries for batched I/O without excessive buffering
+- [04-02]: PaperConfig.mode field ('paper'/'live') prepares for future mode switching
 
 ### Pending Todos
 
@@ -111,5 +116,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-16
-Stopped at: Completed 04-01-PLAN.md (Signal infrastructure: OFI, EWMA vol, book imbalance, funding, BookSignals). Next: 04-02 (Paper Trading Engine)
+Stopped at: Completed 04-02-PLAN.md (Paper trading engine: shadow orders, fill sim, P&L, trade log, PaperConfig). Next: 04-03 (Integration wiring)
 Resume file: None
