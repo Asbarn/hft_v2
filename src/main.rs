@@ -6,6 +6,7 @@ use tokio::time::Duration;
 use hft_v2::book::book::ArrayOrderBook;
 use hft_v2::feed::health::FeedHealthMonitor;
 use hft_v2::feed::private_ws::{connect_private_ws, OrderUpdate};
+use hft_v2::feed::{TradeBuffer, TickerState};
 use hft_v2::risk::kill_switch::KillSwitch;
 
 #[tokio::main]
@@ -32,16 +33,25 @@ async fn main() -> Result<()> {
         Err(e) => tracing::warn!(error = %e, "Clock sync failed, using local time"),
     }
 
-    // 6. Require credentials for Phase 3 market making
-    if !creds.has_keys() {
+    let is_paper_mode = config.paper.mode == "paper";
+
+    // 6. Check credentials requirement based on mode
+    if !is_paper_mode && !creds.has_keys() {
         tracing::error!(
-            "API credentials required for market making. \
+            "API credentials required for live market making. \
              Set BYBIT_API_KEY and BYBIT_API_SECRET in .env"
         );
         return Ok(());
     }
 
-    // 7. Create shared state
+    if is_paper_mode {
+        tracing::info!("Starting in PAPER TRADING mode -- no real orders will be submitted");
+    }
+
+    // 7. Ensure data directory exists for trade log
+    std::fs::create_dir_all(&config.paper.trade_log_dir)?;
+
+    // 8. Create shared state
     let kill_switch = KillSwitch::new();
 
     let book = Arc::new(Mutex::new(ArrayOrderBook::new(
@@ -53,18 +63,22 @@ async fn main() -> Result<()> {
         config.book.stale_threshold_secs,
     )));
 
-    let (order_tx, order_rx) =
-        tokio::sync::mpsc::unbounded_channel::<OrderUpdate>();
+    let trade_buffer = Arc::new(Mutex::new(TradeBuffer::new(1024)));
+    let ticker_state = Arc::new(Mutex::new(TickerState::new(&config.symbol.name)));
 
-    // 8. Spawn public WebSocket feed task (shared book + health monitor)
+    // 9. Spawn public WebSocket feed task (shared book, health, trade_buffer, ticker_state)
     let feed_config = config.clone();
     let feed_book = Arc::clone(&book);
     let feed_health = Arc::clone(&health_monitor);
+    let feed_trade_buffer = Arc::clone(&trade_buffer);
+    let feed_ticker_state = Arc::clone(&ticker_state);
     let feed_handle = tokio::spawn(async move {
         if let Err(e) = hft_v2::feed::client::run_feed_shared(
             &feed_config,
             feed_book,
             feed_health,
+            feed_trade_buffer,
+            feed_ticker_state,
         )
         .await
         {
@@ -72,43 +86,58 @@ async fn main() -> Result<()> {
         }
     });
 
-    // 9. Spawn private WebSocket task (reconnects on disconnect)
-    let private_ws_url = config.exchange.ws_private_url.clone();
-    let private_api_key = creds.api_key.clone().unwrap_or_default();
-    let private_api_secret = creds.api_secret.clone().unwrap_or_default();
-    let private_order_tx = order_tx.clone();
-    let _private_ws_handle = tokio::spawn(async move {
-        loop {
-            tracing::info!("Connecting to private WebSocket");
-            match connect_private_ws(
-                &private_ws_url,
-                &private_api_key,
-                &private_api_secret,
-                private_order_tx.clone(),
-            )
-            .await
-            {
-                Ok(()) => {
-                    tracing::info!("Private WebSocket disconnected, reconnecting");
-                }
-                Err(e) => {
-                    tracing::error!(error = %e, "Private WebSocket error");
-                }
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    });
+    // 10. Mode-dependent: private WS and order channel
+    let order_rx: Option<tokio::sync::mpsc::UnboundedReceiver<OrderUpdate>>;
 
-    // 10. Run strategy loop (blocking until kill switch or shutdown)
+    if is_paper_mode {
+        // Paper mode: no private WebSocket, no order channel
+        order_rx = None;
+    } else {
+        // Live mode: spawn private WebSocket task
+        let (order_tx, rx) = tokio::sync::mpsc::unbounded_channel::<OrderUpdate>();
+        order_rx = Some(rx);
+
+        let private_ws_url = config.exchange.ws_private_url.clone();
+        let private_api_key = creds.api_key.clone().unwrap_or_default();
+        let private_api_secret = creds.api_secret.clone().unwrap_or_default();
+        let private_order_tx = order_tx.clone();
+        let _private_ws_handle = tokio::spawn(async move {
+            loop {
+                tracing::info!("Connecting to private WebSocket");
+                match connect_private_ws(
+                    &private_ws_url,
+                    &private_api_key,
+                    &private_api_secret,
+                    private_order_tx.clone(),
+                )
+                .await
+                {
+                    Ok(()) => {
+                        tracing::info!("Private WebSocket disconnected, reconnecting");
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, "Private WebSocket error");
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        });
+    }
+
+    // 11. Run strategy loop (blocking until kill switch or shutdown)
     let strategy_kill_switch = kill_switch.clone_ref();
     let strategy_book = Arc::clone(&book);
     let strategy_health = Arc::clone(&health_monitor);
+    let strategy_trade_buffer = Arc::clone(&trade_buffer);
+    let strategy_ticker_state = Arc::clone(&ticker_state);
     let strategy_config = config.clone();
     let strategy_creds = creds.clone();
     let strategy_handle = tokio::spawn(async move {
         if let Err(e) = hft_v2::engine::run_strategy_loop(
             &strategy_config,
             strategy_book,
+            strategy_trade_buffer,
+            strategy_ticker_state,
             strategy_health,
             strategy_kill_switch,
             order_rx,
@@ -120,7 +149,7 @@ async fn main() -> Result<()> {
         }
     });
 
-    // 11. SIGINT handler + strategy loop await
+    // 12. SIGINT handler + strategy loop await
     tokio::select! {
         _ = strategy_handle => {
             tracing::info!("Strategy loop exited");
@@ -128,12 +157,12 @@ async fn main() -> Result<()> {
         _ = tokio::signal::ctrl_c() => {
             tracing::info!("SIGINT received, triggering kill switch");
             kill_switch.trigger("SIGINT received");
-            // Wait briefly for strategy loop to finish cleanup (cancel_all_orders)
+            // Wait briefly for strategy loop to finish cleanup
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
     }
 
-    // 12. Final cleanup
+    // 13. Final cleanup
     feed_handle.abort();
     tracing::info!("HFT Engine shutdown complete");
     Ok(())
