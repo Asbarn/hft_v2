@@ -55,14 +55,16 @@ pub async fn run_feed(config: &Config) -> Result<()> {
     .await
 }
 
-/// Run the WebSocket feed with shared book and health monitor (Phase 3+).
+/// Run the WebSocket feed with shared book, health monitor, trade buffer, and ticker state (Phase 4+).
 ///
-/// The shared `Arc<Mutex<ArrayOrderBook>>` and `Arc<Mutex<FeedHealthMonitor>>` allow
-/// the strategy loop to concurrently read book metrics and health state.
+/// The shared `Arc<Mutex<...>>` parameters allow the strategy loop to concurrently
+/// read book metrics, health state, trade data, and ticker state.
 pub async fn run_feed_shared(
     config: &Config,
     book: Arc<Mutex<ArrayOrderBook>>,
     health_monitor: Arc<Mutex<FeedHealthMonitor>>,
+    trade_buffer: Arc<Mutex<TradeBuffer>>,
+    ticker_state: Arc<Mutex<TickerState>>,
 ) -> Result<()> {
     let mut maintainer = BookMaintainer::with_shared_book(
         book,
@@ -72,15 +74,13 @@ pub async fn run_feed_shared(
     );
     // We use the shared health_monitor via a wrapper
     let mut health_wrapper = SharedHealthWrapper { inner: health_monitor };
-    let mut trade_buffer = TradeBuffer::new(1024);
-    let mut ticker_state = TickerState::new(&config.symbol.name);
 
     run_feed_inner_shared(
         config,
         &mut maintainer,
         &mut health_wrapper,
-        &mut trade_buffer,
-        &mut ticker_state,
+        &trade_buffer,
+        &ticker_state,
     )
     .await
 }
@@ -155,12 +155,13 @@ async fn run_feed_inner(
 }
 
 /// Inner feed loop implementation using a shared FeedHealthMonitor (Phase 3+).
+/// TradeBuffer and TickerState are also shared via Arc<Mutex<>> for Phase 4+ signal integration.
 async fn run_feed_inner_shared(
     config: &Config,
     maintainer: &mut BookMaintainer,
     health: &mut SharedHealthWrapper,
-    trade_buffer: &mut TradeBuffer,
-    ticker_state: &mut TickerState,
+    trade_buffer: &Arc<Mutex<TradeBuffer>>,
+    ticker_state: &Arc<Mutex<TickerState>>,
 ) -> Result<()> {
     let mut raw_logger = create_raw_logger(config);
     let mut backoff_secs = INITIAL_BACKOFF_SECS;
@@ -319,13 +320,14 @@ async fn connect_and_run_direct(
     Ok(())
 }
 
-/// Connect and run with shared health monitor.
+/// Connect and run with shared health monitor, trade buffer, and ticker state.
+/// Lock scopes on TradeBuffer and TickerState are minimal (microseconds per operation).
 async fn connect_and_run_shared(
     config: &Config,
     maintainer: &mut BookMaintainer,
     health: &mut SharedHealthWrapper,
-    trade_buffer: &mut TradeBuffer,
-    ticker_state: &mut TickerState,
+    trade_buffer: &Arc<Mutex<TradeBuffer>>,
+    ticker_state: &Arc<Mutex<TickerState>>,
     raw_logger: &mut Option<RawMessageLogger>,
 ) -> Result<()> {
     let (sink, mut stream) = connect_and_subscribe(&config.exchange.ws_public_url, &config.symbol.name).await?;
@@ -340,7 +342,7 @@ async fn connect_and_run_shared(
     let mut raw_log_counter: u64 = 0;
 
     while let Some(msg_result) = stream.next().await {
-        process_raw_message(
+        process_raw_message_shared(
             &msg_result,
             maintainer,
             trade_buffer,
@@ -577,6 +579,197 @@ fn handle_message(
     } else if msg.is_ticker() {
         if let Some(data) = msg.as_ticker_data() {
             ticker_state.update(&data);
+
+            if data.funding_rate.is_some() {
+                tracing::info!(
+                    funding_rate = data.funding_rate.as_deref().unwrap_or(""),
+                    mark_price = data.mark_price.as_deref().unwrap_or(""),
+                    last_price = data.last_price.as_deref().unwrap_or(""),
+                    "Ticker update (funding rate)"
+                );
+            } else {
+                tracing::debug!(
+                    last_price = data.last_price.as_deref().unwrap_or(""),
+                    "Ticker delta"
+                );
+            }
+            true
+        } else {
+            false
+        }
+    } else {
+        tracing::trace!(?msg, "Unhandled WebSocket message");
+        false
+    }
+}
+
+/// Process a raw WebSocket message with shared TradeBuffer and TickerState.
+/// Lock scopes are minimal: lock, update, drop for each shared resource.
+#[allow(clippy::too_many_arguments)]
+fn process_raw_message_shared(
+    msg_result: &Result<Message, tokio_tungstenite::tungstenite::Error>,
+    maintainer: &mut BookMaintainer,
+    trade_buffer: &Arc<Mutex<TradeBuffer>>,
+    ticker_state: &Arc<Mutex<TickerState>>,
+    raw_logger: &mut Option<RawMessageLogger>,
+    raw_log_counter: &mut u64,
+    tick_size_recip: f64,
+    lot_size_recip: f64,
+    on_data_update: &mut dyn FnMut(()),
+) {
+    match msg_result {
+        Ok(Message::Text(text)) => {
+            if let Some(logger) = raw_logger.as_mut() {
+                let _ = logger.log_message(text.as_bytes());
+                *raw_log_counter += 1;
+                if (*raw_log_counter).is_multiple_of(RAW_LOG_FLUSH_INTERVAL) {
+                    let _ = logger.flush();
+                }
+            }
+
+            match serde_json::from_str::<WsMessage>(text) {
+                Ok(ws_msg) => {
+                    let is_data = handle_message_shared(
+                        &ws_msg,
+                        maintainer,
+                        trade_buffer,
+                        ticker_state,
+                        tick_size_recip,
+                        lot_size_recip,
+                    );
+                    if is_data {
+                        on_data_update(());
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "Failed to parse WebSocket text message");
+                }
+            }
+        }
+        Ok(Message::Binary(data)) => {
+            if let Some(logger) = raw_logger.as_mut() {
+                let _ = logger.log_message(data);
+                *raw_log_counter += 1;
+                if (*raw_log_counter).is_multiple_of(RAW_LOG_FLUSH_INTERVAL) {
+                    let _ = logger.flush();
+                }
+            }
+
+            if let Ok(ws_msg) = serde_json::from_slice::<WsMessage>(data) {
+                let is_data = handle_message_shared(
+                    &ws_msg,
+                    maintainer,
+                    trade_buffer,
+                    ticker_state,
+                    tick_size_recip,
+                    lot_size_recip,
+                );
+                if is_data {
+                    on_data_update(());
+                }
+            } else {
+                tracing::trace!(len = data.len(), "Received unparseable binary message");
+            }
+        }
+        Ok(Message::Close(frame)) => {
+            tracing::warn!(?frame, "WebSocket close frame received");
+        }
+        Ok(Message::Ping(_)) => {
+            tracing::trace!("WebSocket protocol ping received");
+        }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::error!(error = %e, "WebSocket read error");
+        }
+    }
+}
+
+/// Handle a parsed WebSocket message with shared TradeBuffer and TickerState.
+/// Lock scopes are kept minimal (microseconds): lock, update, drop.
+fn handle_message_shared(
+    msg: &WsMessage,
+    maintainer: &mut BookMaintainer,
+    trade_buffer: &Arc<Mutex<TradeBuffer>>,
+    ticker_state: &Arc<Mutex<TickerState>>,
+    tick_size_recip: f64,
+    lot_size_recip: f64,
+) -> bool {
+    if msg.is_sub_response() {
+        let success = msg.success.unwrap_or(false);
+        tracing::info!(
+            success,
+            ret_msg = msg.ret_msg.as_deref().unwrap_or(""),
+            conn_id = msg.conn_id.as_deref().unwrap_or(""),
+            req_id = msg.req_id.as_deref().unwrap_or(""),
+            "Subscription response"
+        );
+        false
+    } else if msg.is_pong() {
+        tracing::debug!(
+            req_id = msg.req_id.as_deref().unwrap_or(""),
+            "Heartbeat pong received"
+        );
+        false
+    } else if msg.is_orderbook() && (msg.is_snapshot() || msg.is_delta()) {
+        if let Some(data) = msg.as_orderbook_data() {
+            let msg_type = msg.msg_type.as_deref().unwrap_or("delta");
+
+            if msg.is_snapshot() {
+                let best_bid = data.b.first().map(|l| format!("{}@{}", l[0], l[1]));
+                let best_ask = data.a.first().map(|l| format!("{}@{}", l[0], l[1]));
+
+                tracing::info!(
+                    symbol = %data.s,
+                    bids = data.b.len(),
+                    asks = data.a.len(),
+                    update_id = data.u,
+                    seq = data.seq,
+                    best_bid = best_bid.as_deref().unwrap_or("none"),
+                    best_ask = best_ask.as_deref().unwrap_or("none"),
+                    "Orderbook snapshot"
+                );
+            } else {
+                tracing::debug!(
+                    symbol = %data.s,
+                    bid_changes = data.b.len(),
+                    ask_changes = data.a.len(),
+                    update_id = data.u,
+                    seq = data.seq,
+                    "Orderbook delta"
+                );
+            }
+
+            maintainer.handle_orderbook_message(msg_type, &data, msg.ts.unwrap_or(0));
+            true
+        } else {
+            false
+        }
+    } else if msg.is_trade() {
+        if let Some(trades) = msg.as_trade_data() {
+            // Minimal lock scope: lock, push trades, drop
+            {
+                trade_buffer.lock().unwrap().push_from_trade_data(&trades, tick_size_recip, lot_size_recip);
+            }
+
+            if let Some(last) = trades.last() {
+                tracing::debug!(
+                    price = %last.p,
+                    qty = %last.v,
+                    side = %last.side,
+                    trade_count = trades.len(),
+                    "Trade"
+                );
+            }
+            true
+        } else {
+            false
+        }
+    } else if msg.is_ticker() {
+        if let Some(data) = msg.as_ticker_data() {
+            // Minimal lock scope: lock, update, drop
+            {
+                ticker_state.lock().unwrap().update(&data);
+            }
 
             if data.funding_rate.is_some() {
                 tracing::info!(
