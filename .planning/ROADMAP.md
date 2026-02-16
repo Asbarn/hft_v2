@@ -83,13 +83,12 @@ Plans:
   3. Per-strategy and aggregate P&L updates on every simulated fill, and a trade log records every order, fill, and cancel with timestamps
   4. All signals (microprice, raw OFI, stationarized OFI, EWMA volatility fast/slow, book imbalance at 5 and 10 levels) update per tick and are visible in periodic output
   5. Signal warmup gates prevent the strategy from acting until all EWMA estimators report warm
-**Plans**: TBD
+**Plans**: 3 plans in 2 waves
 
 Plans:
-- [ ] 04-01: Signal computation engine (microprice, OFI, stationarized OFI, book imbalance)
-- [ ] 04-02: EWMA volatility estimators with warmup gates and funding rate monitor
-- [ ] 04-03: Queue-based paper trading fill simulation engine
-- [ ] 04-04: Paper trading integration with P&L tracking and trade logging
+- [ ] 04-01-PLAN.md -- Signal computation engine: OFI, EWMA volatility, book imbalance, funding rate, BookSignals aggregate (TDD, Wave 1)
+- [ ] 04-02-PLAN.md -- Paper trading engine: shadow orders, queue-based fill simulation, P&L tracking, trade log (Wave 1)
+- [ ] 04-03-PLAN.md -- Integration: shared state wiring, signal engine in strategy loop, paper trading mode, stats output (Wave 2)
 
 ### Phase 5: Avellaneda-Stoikov and Signal Refinement
 **Goal**: The market maker uses Avellaneda-Stoikov reservation pricing with OFI skew and dynamic gamma, replacing the fixed-spread model with academically-grounded quoting
@@ -136,6 +135,6 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6
 | 1. Foundation and Connectivity | 3/3 | ✓ Complete | 2026-02-15 |
 | 2. Order Book and Basic Execution | 4/4 | ✓ Complete | 2026-02-15 |
 | 3. Minimum Viable Market Maker | 3/3 | ✓ Complete | 2026-02-16 |
-| 4. Paper Trading Engine and Signal Infrastructure | 0/4 | Not started | - |
+| 4. Paper Trading Engine and Signal Infrastructure | 0/3 | In progress | - |
 | 5. Avellaneda-Stoikov and Signal Refinement | 0/3 | Not started | - |
 | 6. Hardening and Performance | 0/4 | Not started | - |
