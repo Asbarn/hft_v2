@@ -9,19 +9,19 @@ See: .planning/PROJECT.md (updated 2026-02-15)
 
 ## Current Position
 
-Phase: 5 of 6 (Avellaneda-Stoikov and Signal Refinement)
-Plan: 2 of 3 in current phase (complete)
-Status: Plan 05-03 complete, proceeding to 05-02
-Last activity: 2026-02-16 -- Plan 05-03 complete: Margin monitoring (RISK-11) with wallet WS, tiered risk response, 20 new tests
+Phase: 5 of 6 (Avellaneda-Stoikov and Signal Refinement) -- COMPLETE
+Plan: 3 of 3 in current phase (complete)
+Status: Phase 05 complete, all 3 plans done
+Last activity: 2026-02-16 -- Plan 05-02 complete: A-S integration into Strategy enum and engine (config-driven dispatch, 13 new validation tests)
 
-Progress: [█████████░] 89%
+Progress: [██████████] 94%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 16
-- Average duration: 8.0 min
-- Total execution time: 2.12 hours
+- Total plans completed: 17
+- Average duration: 7.8 min
+- Total execution time: 2.20 hours
 
 **By Phase:**
 
@@ -31,11 +31,11 @@ Progress: [█████████░] 89%
 | 02-order-book | 4/4 | 40 min | 10.0 min |
 | 03-market-maker | 3/3 | 26 min | 8.7 min |
 | 04-signals | 4/4 | 33 min | 8.3 min |
-| 05-avellaneda-stoikov | 2/3 | 16 min | 8.0 min |
+| 05-avellaneda-stoikov | 3/3 | 21 min | 7.0 min |
 
 **Recent Trend:**
-- Last 5 plans: 04-03 (7 min), 04-04 (3 min), 05-01 (7 min), 05-03 (9 min)
-- Trend: Margin monitoring with 3-task cross-cutting integration (risk + feed + engine) completed in 9 min
+- Last 5 plans: 04-04 (3 min), 05-01 (7 min), 05-03 (9 min), 05-02 (5 min)
+- Trend: A-S integration (2-task enum + engine wiring) completed in 5 min -- simplest plan in phase
 
 *Updated after each plan completion*
 
@@ -120,6 +120,8 @@ Recent decisions affecting current work:
 - [05-03]: REST seeding best-effort for margin state (wallet WS has no snapshot on subscribe, only deltas)
 - [05-03]: Base max position stored separately so ReduceLimits -> Normal transition restores original limits
 - [05-03]: Optional wallet channel: only created when margin config exists, None for backward compatibility
+- [05-02]: on_tick() takes BookSignals param for all strategy variants -- FixedSpread ignores it, A-S uses vol/OFI/microprice
+- [05-02]: Config-driven strategy dispatch: match strategy_type string to construct enum variant, fallback to FixedSpread
 
 ### Pending Todos
 
@@ -134,5 +136,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-16
-Stopped at: Completed 05-03-PLAN.md (margin monitoring: MarginMonitor, wallet WS, tiered risk response, REST seeding, 309 total tests). Next: 05-02 (A-S integration into Strategy enum and engine)
+Stopped at: Completed 05-02-PLAN.md (A-S integration: Strategy enum dispatch, on_tick with signals, config-driven init, 322 total tests). Phase 05 complete. Next: Phase 06 (performance optimization)
 Resume file: None
