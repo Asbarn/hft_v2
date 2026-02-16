@@ -5,23 +5,23 @@
 See: .planning/PROJECT.md (updated 2026-02-15)
 
 **Core value:** The shared signal infrastructure computed once per tick and consumed by all strategies must be correct, fast, and zero-allocation -- everything else builds on this foundation
-**Current focus:** Phase 4 complete -- Signal infrastructure and paper trading fully integrated
+**Current focus:** Phase 4 complete (incl. UAT gap closure) -- Signal infrastructure and paper trading fully integrated
 
 ## Current Position
 
 Phase: 4 of 6 (Paper Trading and Signals) -- COMPLETE
-Plan: 3 of 3 in current phase (complete)
-Status: Phase complete
-Last activity: 2026-02-16 -- Plan 04-03 complete: Integration wiring (shared state, signal engine in loop, paper mode, enriched stats)
+Plan: 4 of 4 in current phase (complete, incl. gap closure)
+Status: Phase complete (UAT gaps resolved)
+Last activity: 2026-02-16 -- Plan 04-04 complete: UAT gap closure (rolling-window OFI, warmup log visibility)
 
 Progress: [████████░░] 80%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 13
-- Average duration: 8.3 min
-- Total execution time: 1.8 hours
+- Total plans completed: 14
+- Average duration: 7.9 min
+- Total execution time: 1.85 hours
 
 **By Phase:**
 
@@ -30,11 +30,11 @@ Progress: [████████░░] 80%
 | 01-foundation | 3/3 | 13 min | 4.3 min |
 | 02-order-book | 4/4 | 40 min | 10.0 min |
 | 03-market-maker | 3/3 | 26 min | 8.7 min |
-| 04-signals | 3/3 | 30 min | 10.0 min |
+| 04-signals | 4/4 | 33 min | 8.3 min |
 
 **Recent Trend:**
-- Last 5 plans: 03-03 (17 min), 04-01 (10 min), 04-02 (13 min), 04-03 (7 min)
-- Trend: Phase 4 integration plan completed faster (7 min) due to clean interfaces from prior plans
+- Last 5 plans: 04-01 (10 min), 04-02 (13 min), 04-03 (7 min), 04-04 (3 min)
+- Trend: Gap closure plan fastest yet (3 min) -- targeted fix with clear root cause from debug sessions
 
 *Updated after each plan completion*
 
@@ -106,6 +106,9 @@ Recent decisions affecting current work:
 - [04-03]: Warmup gate logs every 5s (not every tick) to prevent log flooding during warmup period
 - [04-03]: Dummy unbounded channel for paper mode order_rx (never yields, clean select! pattern)
 - [04-03]: Date string via Howard Hinnant algorithm instead of chrono dependency
+- [04-04]: OFI rolling window 50 ticks (5s at 100ms) -- standard Cont et al. accumulation for liquid markets
+- [04-04]: Running sum pattern (VecDeque + add/subtract) for O(1) per-tick OFI update
+- [04-04]: warmup_logged_once boolean flag fires first warmup log immediately, preserving 5s throttle for edge cases
 
 ### Pending Todos
 
@@ -120,5 +123,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-16
-Stopped at: Completed 04-03-PLAN.md (Integration wiring: shared state, signal engine in loop, paper mode, enriched stats). Phase 4 complete. Next: Phase 5 (Avellaneda-Stoikov pricing model)
+Stopped at: Completed 04-04-PLAN.md (UAT gap closure: rolling-window OFI, warmup log visibility). Phase 4 fully complete including UAT. Next: Phase 5 (Avellaneda-Stoikov pricing model)
 Resume file: None
