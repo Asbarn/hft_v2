@@ -175,7 +175,7 @@ async fn main() -> Result<()> {
     let initial_state = if !is_paper_mode {
         // Live mode: recover state from disk and reconcile with exchange
         let rc = rest_client_for_recovery.as_ref().unwrap();
-        match hft_v2::engine::recovery::recover_state(&config, rc, &symbol).await {
+        match hft_v2::engine::recovery::recover_state(&config, rc, &symbol, config.symbol.lot_size, config.symbol.tick_size).await {
             Ok(state) => {
                 tracing::info!(
                     position = state.position_lots,

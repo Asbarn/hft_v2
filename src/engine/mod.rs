@@ -90,12 +90,12 @@ pub async fn run_execution_consumer(
 
         quote_manager = Some(QuoteManager::new(symbol.clone(), tick_size, lot_size));
 
-        let mut recon = Reconciler::new(config.execution.reconciliation_interval_secs);
+        let mut recon = Reconciler::new(config.execution.reconciliation_interval_secs, lot_size);
 
         // Query initial position from exchange
         match rc.get_positions(&symbol).await {
             Ok(positions) => {
-                let initial_pos = parse_exchange_position(&positions, &symbol);
+                let initial_pos = parse_exchange_position(&positions, &symbol, lot_size);
                 recon.reset_position(initial_pos);
                 tracing::info!(
                     position = initial_pos,
@@ -257,11 +257,17 @@ pub async fn run_execution_consumer(
                         }
 
                         // Push FillUpdate back to strategy thread via feedback SPSC
+                        let fill_price_ticks = if avg_price > 0.0 {
+                            (avg_price / tick_size).round() as i64
+                        } else {
+                            0
+                        };
                         let fill_event = hot_path::HotPathEvent {
                             event_type: hot_path::HotPathEventType::FillUpdate,
                             timestamp_ns: epoch.elapsed().as_nanos() as u64,
                             fill_side: if side == Side::Buy { 0 } else { 1 },
                             fill_qty_lots,
+                            fill_price_ticks,
                             ..Default::default()
                         };
                         let _ = feedback_producer.push(fill_event);
@@ -429,12 +435,12 @@ pub async fn run_strategy_loop(
 
         quote_manager = Some(QuoteManager::new(symbol.clone(), tick_size, lot_size));
 
-        let mut recon = Reconciler::new(config.execution.reconciliation_interval_secs);
+        let mut recon = Reconciler::new(config.execution.reconciliation_interval_secs, lot_size);
 
         // Query initial position from exchange
         match rc.get_positions(&symbol).await {
             Ok(positions) => {
-                let initial_pos = parse_exchange_position(&positions, &symbol);
+                let initial_pos = parse_exchange_position(&positions, &symbol, lot_size);
                 recon.reset_position(initial_pos);
                 tracing::info!(
                     position = initial_pos,
@@ -944,13 +950,15 @@ fn days_to_ymd(days: u64) -> (u64, u64, u64) {
 fn parse_exchange_position(
     positions: &[crate::execution::rest_client::PositionInfo],
     symbol: &str,
+    lot_size: f64,
 ) -> i64 {
     for pos in positions {
         if pos.symbol == symbol {
             let size: f64 = pos.size.parse().unwrap_or(0.0);
+            let lots = (size / lot_size).round() as i64;
             return match pos.side.as_str() {
-                "Buy" => (size * 1000.0).round() as i64,
-                "Sell" => -((size * 1000.0).round() as i64),
+                "Buy" => lots,
+                "Sell" => -lots,
                 _ => 0,
             };
         }

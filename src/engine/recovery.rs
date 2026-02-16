@@ -21,6 +21,8 @@ pub async fn recover_state(
     config: &Config,
     rest_client: &BybitRestClient,
     symbol: &str,
+    lot_size: f64,
+    tick_size: f64,
 ) -> anyhow::Result<PersistedState> {
     let state_dir = &config.persistence.state_dir;
 
@@ -60,7 +62,7 @@ pub async fn recover_state(
     // Query exchange position
     let exchange_position = match rest_client.get_positions(symbol).await {
         Ok(positions) => {
-            let pos = parse_exchange_position(&positions, symbol);
+            let pos = parse_exchange_position(&positions, symbol, lot_size);
             tracing::info!(
                 position = pos,
                 "[recovery] Exchange position queried"
@@ -84,6 +86,22 @@ pub async fn recover_state(
             "[recovery] Position mismatch -- using exchange as source of truth"
         );
         state.position_lots = exchange_position;
+    }
+
+    // Recover avg entry price from exchange (only when position != 0)
+    if exchange_position != 0 {
+        if let Ok(ref positions) = rest_client.get_positions(symbol).await {
+            let avg_entry = parse_exchange_avg_entry(positions, symbol, tick_size);
+            if avg_entry > 0 {
+                state.avg_entry_price_ticks = avg_entry;
+                tracing::info!(
+                    avg_entry_price_ticks = avg_entry,
+                    "[recovery] Avg entry price recovered from exchange"
+                );
+            }
+        }
+    } else {
+        state.avg_entry_price_ticks = 0;
     }
 
     // Query and cancel stale orders
@@ -115,18 +133,39 @@ pub async fn recover_state(
     Ok(state)
 }
 
+/// Parse average entry price from exchange position data.
+/// Returns avg entry price in ticks, or 0 if not found.
+fn parse_exchange_avg_entry(
+    positions: &[crate::execution::rest_client::PositionInfo],
+    symbol: &str,
+    tick_size: f64,
+) -> i64 {
+    for pos in positions {
+        if pos.symbol == symbol {
+            let avg_price: f64 = pos.avg_price.parse().unwrap_or(0.0);
+            if avg_price > 0.0 {
+                return (avg_price / tick_size).round() as i64;
+            }
+        }
+    }
+    0
+}
+
 /// Parse exchange position from API response.
 /// Returns signed position in lots: positive = long, negative = short, 0 = flat.
+/// Converts exchange size (raw units) to lots by dividing by `lot_size`.
 fn parse_exchange_position(
     positions: &[crate::execution::rest_client::PositionInfo],
     symbol: &str,
+    lot_size: f64,
 ) -> i64 {
     for pos in positions {
         if pos.symbol == symbol {
             let size: f64 = pos.size.parse().unwrap_or(0.0);
+            let lots = (size / lot_size).round() as i64;
             return match pos.side.as_str() {
-                "Buy" => (size * 1000.0).round() as i64,
-                "Sell" => -((size * 1000.0).round() as i64),
+                "Buy" => lots,
+                "Sell" => -lots,
                 _ => 0,
             };
         }
@@ -150,7 +189,7 @@ mod tests {
             unrealised_pnl: "0.50".to_string(),
             leverage: "10".to_string(),
         }];
-        assert_eq!(parse_exchange_position(&positions, "BTCUSDT"), 5);
+        assert_eq!(parse_exchange_position(&positions, "BTCUSDT", 0.001), 5);
     }
 
     #[test]
@@ -164,7 +203,7 @@ mod tests {
             unrealised_pnl: "-0.30".to_string(),
             leverage: "10".to_string(),
         }];
-        assert_eq!(parse_exchange_position(&positions, "BTCUSDT"), -3);
+        assert_eq!(parse_exchange_position(&positions, "BTCUSDT", 0.001), -3);
     }
 
     #[test]
@@ -178,7 +217,7 @@ mod tests {
             unrealised_pnl: "0".to_string(),
             leverage: "10".to_string(),
         }];
-        assert_eq!(parse_exchange_position(&positions, "BTCUSDT"), 0);
+        assert_eq!(parse_exchange_position(&positions, "BTCUSDT", 0.001), 0);
     }
 
     #[test]
@@ -192,12 +231,55 @@ mod tests {
             unrealised_pnl: "0".to_string(),
             leverage: "10".to_string(),
         }];
-        assert_eq!(parse_exchange_position(&positions, "BTCUSDT"), 0);
+        assert_eq!(parse_exchange_position(&positions, "BTCUSDT", 0.001), 0);
     }
 
     #[test]
     fn test_parse_exchange_position_empty() {
         let positions: Vec<PositionInfo> = vec![];
-        assert_eq!(parse_exchange_position(&positions, "BTCUSDT"), 0);
+        assert_eq!(parse_exchange_position(&positions, "BTCUSDT", 0.001), 0);
+    }
+
+    #[test]
+    fn test_parse_exchange_avg_entry() {
+        let positions = vec![PositionInfo {
+            symbol: "BTCUSDT".to_string(),
+            side: "Buy".to_string(),
+            size: "0.005".to_string(),
+            avg_price: "69000.00".to_string(),
+            position_value: "345.00".to_string(),
+            unrealised_pnl: "0.50".to_string(),
+            leverage: "10".to_string(),
+        }];
+        // tick_size = 0.10 -> 69000.00 / 0.10 = 690000 ticks
+        assert_eq!(parse_exchange_avg_entry(&positions, "BTCUSDT", 0.10), 690000);
+    }
+
+    #[test]
+    fn test_parse_exchange_avg_entry_zero_price() {
+        let positions = vec![PositionInfo {
+            symbol: "BTCUSDT".to_string(),
+            side: "None".to_string(),
+            size: "0".to_string(),
+            avg_price: "0".to_string(),
+            position_value: "0".to_string(),
+            unrealised_pnl: "0".to_string(),
+            leverage: "10".to_string(),
+        }];
+        assert_eq!(parse_exchange_avg_entry(&positions, "BTCUSDT", 0.10), 0);
+    }
+
+    #[test]
+    fn test_parse_exchange_avg_entry_wrong_symbol() {
+        let positions = vec![PositionInfo {
+            symbol: "ETHUSDT".to_string(),
+            side: "Buy".to_string(),
+            size: "1.0".to_string(),
+            avg_price: "3000.00".to_string(),
+            position_value: "3000.00".to_string(),
+            unrealised_pnl: "0".to_string(),
+            leverage: "10".to_string(),
+        }];
+        assert_eq!(parse_exchange_avg_entry(&positions, "BTCUSDT", 0.10), 0);
     }
 }

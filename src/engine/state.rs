@@ -12,7 +12,7 @@
 use bincode::{Decode, Encode};
 
 /// Current schema version. Increment on breaking changes to PersistedState layout.
-const STATE_VERSION: u8 = 1;
+const STATE_VERSION: u8 = 3;
 
 /// Engine state persisted to disk for crash recovery.
 ///
@@ -34,6 +34,10 @@ pub struct PersistedState {
     pub timestamp_ms: u64,
     /// Number of fills processed in this session.
     pub fill_count: u64,
+    /// UTC day number when daily_loss_ticks was last reset (days since Unix epoch).
+    pub last_reset_day: u64,
+    /// Weighted average entry price in ticks (0 when flat).
+    pub avg_entry_price_ticks: i64,
 }
 
 impl PersistedState {
@@ -44,6 +48,12 @@ impl PersistedState {
         let len = bytes.len().min(16);
         sym[..len].copy_from_slice(&bytes[..len]);
 
+        let current_day = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            / 86400;
+
         Self {
             version: STATE_VERSION,
             position_lots: 0,
@@ -52,6 +62,8 @@ impl PersistedState {
             symbol: sym,
             timestamp_ms: 0,
             fill_count: 0,
+            last_reset_day: current_day,
+            avg_entry_price_ticks: 0,
         }
     }
 
@@ -89,30 +101,92 @@ impl PersistedState {
         std::str::from_utf8(&self.symbol[..end]).unwrap_or("???")
     }
 
-    /// Update state after a fill event.
+    /// Update state after a fill event. Computes realized P&L internally.
     ///
     /// For Buy fills, position increases. For Sell fills, position decreases.
-    /// `pnl_delta_ticks` is the realized P&L from this fill (can be 0 for opening trades).
+    /// `fill_price_ticks` is the fill execution price in ticks (0 if unknown).
+    /// Returns the computed `pnl_delta_ticks` for this fill.
     pub fn update_on_fill(
         &mut self,
         side: crate::core::types::Side,
         qty_lots: u64,
-        pnl_delta_ticks: i64,
-    ) {
+        fill_price_ticks: i64,
+    ) -> i64 {
+        // Check for UTC midnight daily reset
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        let current_day = now.as_secs() / 86400;
+        if current_day != self.last_reset_day {
+            self.daily_loss_ticks = 0;
+            self.last_reset_day = current_day;
+        }
+
+        let old_pos = self.position_lots;
         let signed_qty = match side {
             crate::core::types::Side::Buy => qty_lots as i64,
             crate::core::types::Side::Sell => -(qty_lots as i64),
         };
-        self.position_lots += signed_qty;
-        self.realized_pnl_ticks += pnl_delta_ticks;
-        if pnl_delta_ticks < 0 {
-            self.daily_loss_ticks += pnl_delta_ticks.abs();
+        let new_pos = old_pos + signed_qty;
+
+        // Compute realized P&L for the closing portion of the fill
+        let pnl_delta = if fill_price_ticks > 0 && self.avg_entry_price_ticks > 0 {
+            // Determine if this fill reduces the position
+            let is_reducing = (old_pos > 0 && signed_qty < 0)
+                || (old_pos < 0 && signed_qty > 0);
+            if is_reducing {
+                let close_qty = qty_lots.min(old_pos.unsigned_abs());
+                if old_pos > 0 {
+                    // Closing long: profit = (fill_price - avg_entry) * close_qty
+                    (fill_price_ticks - self.avg_entry_price_ticks) * close_qty as i64
+                } else {
+                    // Closing short: profit = (avg_entry - fill_price) * close_qty
+                    (self.avg_entry_price_ticks - fill_price_ticks) * close_qty as i64
+                }
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+
+        // Update avg entry price
+        if new_pos == 0 {
+            // Flat after fill
+            self.avg_entry_price_ticks = 0;
+        } else if old_pos == 0 {
+            // Opening fresh position
+            if fill_price_ticks > 0 {
+                self.avg_entry_price_ticks = fill_price_ticks;
+            }
+        } else if (old_pos > 0 && signed_qty > 0) || (old_pos < 0 && signed_qty < 0) {
+            // Increasing same direction: weighted average
+            if fill_price_ticks > 0 {
+                let old_abs = old_pos.unsigned_abs();
+                let new_abs = new_pos.unsigned_abs();
+                self.avg_entry_price_ticks = (self.avg_entry_price_ticks * old_abs as i64
+                    + fill_price_ticks * qty_lots as i64)
+                    / new_abs as i64;
+            }
+        } else if (old_pos > 0 && new_pos < 0) || (old_pos < 0 && new_pos > 0) {
+            // Crossed zero: new position opened at fill price
+            if fill_price_ticks > 0 {
+                self.avg_entry_price_ticks = fill_price_ticks;
+            } else {
+                self.avg_entry_price_ticks = 0;
+            }
+        }
+        // else: reducing without crossing zero -- keep existing avg_entry
+
+        self.position_lots = new_pos;
+        self.realized_pnl_ticks += pnl_delta;
+        if pnl_delta < 0 {
+            self.daily_loss_ticks += pnl_delta.abs();
         }
         self.fill_count += 1;
-        self.timestamp_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as u64;
+        self.timestamp_ms = now.as_millis() as u64;
+
+        pnl_delta
     }
 }
 
@@ -181,6 +255,7 @@ mod tests {
         state.daily_loss_ticks = 120;
         state.fill_count = 3;
         state.timestamp_ms = 1700000000000;
+        state.avg_entry_price_ticks = 690000;
 
         state.save(dir_str).unwrap();
 
@@ -192,6 +267,7 @@ mod tests {
         assert_eq!(loaded.fill_count, 3);
         assert_eq!(loaded.timestamp_ms, 1700000000000);
         assert_eq!(loaded.symbol_str(), "BTCUSDT");
+        assert_eq!(loaded.avg_entry_price_ticks, 690000);
 
         // Cleanup
         let _ = std::fs::remove_dir_all(&dir);
@@ -213,42 +289,122 @@ mod tests {
     #[test]
     fn test_update_on_fill_buy() {
         let mut state = PersistedState::new("BTCUSDT");
-        state.update_on_fill(Side::Buy, 10, 0);
+        let pnl = state.update_on_fill(Side::Buy, 10, 100000);
         assert_eq!(state.position_lots, 10);
         assert_eq!(state.realized_pnl_ticks, 0);
+        assert_eq!(state.avg_entry_price_ticks, 100000);
+        assert_eq!(pnl, 0); // opening trade, no P&L
         assert_eq!(state.fill_count, 1);
     }
 
     #[test]
     fn test_update_on_fill_sell() {
         let mut state = PersistedState::new("BTCUSDT");
-        state.update_on_fill(Side::Sell, 5, 0);
+        let pnl = state.update_on_fill(Side::Sell, 5, 100000);
         assert_eq!(state.position_lots, -5);
+        assert_eq!(state.avg_entry_price_ticks, 100000);
+        assert_eq!(pnl, 0); // opening trade
         assert_eq!(state.fill_count, 1);
     }
 
     #[test]
-    fn test_update_on_fill_with_pnl() {
+    fn test_long_open_close_profit() {
         let mut state = PersistedState::new("BTCUSDT");
-        // Open long
-        state.update_on_fill(Side::Buy, 10, 0);
-        // Close long with profit
-        state.update_on_fill(Side::Sell, 10, 50);
+        // Open long at 100000
+        let pnl = state.update_on_fill(Side::Buy, 10, 100000);
+        assert_eq!(pnl, 0);
+        assert_eq!(state.avg_entry_price_ticks, 100000);
+        // Close long at 100005 -> profit = 5 * 10 = 50
+        let pnl = state.update_on_fill(Side::Sell, 10, 100005);
+        assert_eq!(pnl, 50);
         assert_eq!(state.position_lots, 0);
         assert_eq!(state.realized_pnl_ticks, 50);
         assert_eq!(state.daily_loss_ticks, 0);
+        assert_eq!(state.avg_entry_price_ticks, 0);
         assert_eq!(state.fill_count, 2);
     }
 
     #[test]
-    fn test_update_on_fill_with_loss() {
+    fn test_long_open_close_loss() {
         let mut state = PersistedState::new("BTCUSDT");
-        state.update_on_fill(Side::Buy, 10, 0);
-        state.update_on_fill(Side::Sell, 10, -30);
+        // Open long at 100000
+        state.update_on_fill(Side::Buy, 10, 100000);
+        // Close long at 99997 -> loss = (99997 - 100000) * 10 = -30
+        let pnl = state.update_on_fill(Side::Sell, 10, 99997);
+        assert_eq!(pnl, -30);
         assert_eq!(state.position_lots, 0);
         assert_eq!(state.realized_pnl_ticks, -30);
         assert_eq!(state.daily_loss_ticks, 30);
         assert_eq!(state.fill_count, 2);
+    }
+
+    #[test]
+    fn test_short_open_close_profit() {
+        let mut state = PersistedState::new("BTCUSDT");
+        // Open short at 100000
+        let pnl = state.update_on_fill(Side::Sell, 10, 100000);
+        assert_eq!(pnl, 0);
+        assert_eq!(state.avg_entry_price_ticks, 100000);
+        // Close short at 99990 -> profit = (100000 - 99990) * 10 = 100
+        let pnl = state.update_on_fill(Side::Buy, 10, 99990);
+        assert_eq!(pnl, 100);
+        assert_eq!(state.position_lots, 0);
+        assert_eq!(state.realized_pnl_ticks, 100);
+        assert_eq!(state.daily_loss_ticks, 0);
+        assert_eq!(state.avg_entry_price_ticks, 0);
+    }
+
+    #[test]
+    fn test_increase_position_avg_entry() {
+        let mut state = PersistedState::new("BTCUSDT");
+        // Buy 10 at 100000
+        state.update_on_fill(Side::Buy, 10, 100000);
+        assert_eq!(state.avg_entry_price_ticks, 100000);
+        // Buy 10 more at 100010 -> avg = (100000*10 + 100010*10) / 20 = 100005
+        let pnl = state.update_on_fill(Side::Buy, 10, 100010);
+        assert_eq!(pnl, 0); // increasing, no P&L
+        assert_eq!(state.position_lots, 20);
+        assert_eq!(state.avg_entry_price_ticks, 100005);
+    }
+
+    #[test]
+    fn test_cross_zero() {
+        let mut state = PersistedState::new("BTCUSDT");
+        // Open long 5 at 100000
+        state.update_on_fill(Side::Buy, 5, 100000);
+        // Sell 10 -> close 5 long, open 5 short. P&L from close = (100010-100000)*5 = 50
+        let pnl = state.update_on_fill(Side::Sell, 10, 100010);
+        assert_eq!(pnl, 50);
+        assert_eq!(state.position_lots, -5);
+        // After crossing zero, avg entry = fill price of new position
+        assert_eq!(state.avg_entry_price_ticks, 100010);
+        assert_eq!(state.realized_pnl_ticks, 50);
+    }
+
+    #[test]
+    fn test_fill_unknown_price_backward_compat() {
+        let mut state = PersistedState::new("BTCUSDT");
+        // fill_price_ticks = 0 means unknown price (backward compatible)
+        let pnl = state.update_on_fill(Side::Buy, 10, 0);
+        assert_eq!(pnl, 0);
+        assert_eq!(state.position_lots, 10);
+        assert_eq!(state.avg_entry_price_ticks, 0); // stays 0 when price unknown
+        let pnl = state.update_on_fill(Side::Sell, 10, 0);
+        assert_eq!(pnl, 0); // can't compute P&L without prices
+        assert_eq!(state.position_lots, 0);
+    }
+
+    #[test]
+    fn test_partial_close_keeps_avg_entry() {
+        let mut state = PersistedState::new("BTCUSDT");
+        // Open long 10 at 100000
+        state.update_on_fill(Side::Buy, 10, 100000);
+        // Close 5 at 100020 -> pnl = 20 * 5 = 100
+        let pnl = state.update_on_fill(Side::Sell, 5, 100020);
+        assert_eq!(pnl, 100);
+        assert_eq!(state.position_lots, 5);
+        // Avg entry preserved for remaining position
+        assert_eq!(state.avg_entry_price_ticks, 100000);
     }
 
     #[test]

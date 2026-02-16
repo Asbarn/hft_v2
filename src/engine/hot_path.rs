@@ -47,8 +47,9 @@ pub struct HotPathEvent {
     pub mm_rate: f64, // account MM rate (0.0 when not a WalletUpdate)
 
     // === Fill data (meaningful when event_type == FillUpdate) ===
-    pub fill_side: u8,      // 0 = Buy, 1 = Sell (only when FillUpdate)
-    pub fill_qty_lots: u64, // filled quantity in lots (only when FillUpdate)
+    pub fill_side: u8,           // 0 = Buy, 1 = Sell (only when FillUpdate)
+    pub fill_qty_lots: u64,      // filled quantity in lots (only when FillUpdate)
+    pub fill_price_ticks: i64,   // fill execution price in ticks (only when FillUpdate)
 }
 
 /// Event type discriminant for HotPathEvent.
@@ -84,6 +85,7 @@ impl Default for HotPathEvent {
             mm_rate: 0.0,
             fill_side: 0,
             fill_qty_lots: 0,
+            fill_price_ticks: 0,
         }
     }
 }
@@ -272,6 +274,10 @@ pub fn strategy_hot_loop(
         "[hot] Initial state loaded (position/pnl from recovery)"
     );
 
+    // Stale feed detection (tracked on strategy thread, no Mutex needed)
+    let stale_threshold = std::time::Duration::from_secs(config.book.stale_threshold_secs);
+    let mut last_book_update = epoch; // will be set on first BookUpdate
+
     // Tracking state
     let mut last_mid_price: Option<Price> = None;
     let mut last_spread_ticks: i64 = 0;
@@ -330,14 +336,23 @@ pub fn strategy_hot_loop(
                         Side::Sell => -(fb_event.fill_qty_lots as i64),
                     };
                     live_position += signed_qty;
-                    // Persist state on fill
-                    guard.state.update_on_fill(side, fb_event.fill_qty_lots, 0);
+                    // Persist state on fill (P&L computed internally)
+                    let pnl_delta = guard.state.update_on_fill(
+                        side,
+                        fb_event.fill_qty_lots,
+                        fb_event.fill_price_ticks,
+                    );
+                    if pnl_delta != 0 {
+                        risk_manager.record_fill_pnl(pnl_delta);
+                    }
                     if let Err(e) = guard.state.save(&state_dir) {
                         tracing::error!(error = %e, "[hot] Failed to persist state on fill");
                     }
                     tracing::info!(
                         side = ?side,
                         qty_lots = fb_event.fill_qty_lots,
+                        fill_price_ticks = fb_event.fill_price_ticks,
+                        pnl_delta = pnl_delta,
                         position = live_position,
                         "[hot] Fill received on strategy thread"
                     );
@@ -402,8 +417,15 @@ pub fn strategy_hot_loop(
                     Side::Sell => -(event.fill_qty_lots as i64),
                 };
                 live_position += signed_qty;
-                // Persist state on fill
-                guard.state.update_on_fill(side, event.fill_qty_lots, 0);
+                // Persist state on fill (P&L computed internally)
+                let pnl_delta = guard.state.update_on_fill(
+                    side,
+                    event.fill_qty_lots,
+                    event.fill_price_ticks,
+                );
+                if pnl_delta != 0 {
+                    risk_manager.record_fill_pnl(pnl_delta);
+                }
                 if let Err(e) = guard.state.save(&state_dir) {
                     tracing::error!(error = %e, "[hot] Failed to persist state on fill (feed path)");
                 }
@@ -416,6 +438,12 @@ pub fn strategy_hot_loop(
 
                 // Timestamp: start of processing (after SPSC pop)
                 let pop_time = std::time::Instant::now();
+
+                // Check feed staleness BEFORE updating timestamp
+                let feed_stale = last_book_update.elapsed() > stale_threshold;
+
+                // Track last book update for stale feed detection
+                last_book_update = pop_time;
                 let now_ns = pop_time.duration_since(epoch).as_nanos() as u64;
                 let event_age_ns = now_ns.saturating_sub(event.timestamp_ns);
                 histograms.record_io_to_strategy(event_age_ns.max(1));
@@ -506,12 +534,12 @@ pub fn strategy_hot_loop(
                     strategy_done.duration_since(signal_done).as_nanos() as u64,
                 );
 
-                // h. Risk gate
+                // h. Risk gate (feed_stale computed at top of BookUpdate handler)
                 let risk_result = risk_manager.check_quote(
                     &intent,
                     metrics.mid_price,
                     position,
-                    false, // feed_stale -- TODO: could track staleness via event timing
+                    feed_stale,
                 );
 
                 // Timestamp: risk check done
@@ -879,6 +907,7 @@ mod tests {
         assert_eq!(event.mm_rate, 0.0);
         assert_eq!(event.fill_side, 0);
         assert_eq!(event.fill_qty_lots, 0);
+        assert_eq!(event.fill_price_ticks, 0);
     }
 
     #[test]
