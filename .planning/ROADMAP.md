@@ -118,13 +118,12 @@ Plans:
   3. The hot-path event loop runs on a CPU-pinned thread communicating with the I/O thread via SPSC ring buffer, with no shared mutable state except the kill switch atomic
   4. Zero heap allocations on the hot path verified by a counting allocator that panics on allocation during benchmark runs
   5. HDR histogram latency tracking reports p50/p90/p99/p99.9 for each pipeline stage, and the full tick-to-order path stays under 50us at p99
-**Plans**: TBD
+**Plans**: 3 plans in 3 waves (sequential)
 
 Plans:
-- [ ] 06-01: SPSC ring buffer integration and hot-path/cold-path thread separation
-- [ ] 06-02: CPU pinning, zero-allocation verification, and latency histograms
-- [ ] 06-03: State persistence, crash recovery, and Bybit DCP configuration
-- [ ] 06-04: Graceful shutdown with order cancellation and connection cleanup
+- [ ] 06-01-PLAN.md -- SPSC ring buffer integration, HotPathEvent/QuoteCommand types, std::thread strategy loop, feed-to-SPSC push (Wave 1)
+- [ ] 06-02-PLAN.md -- CPU pinning via core_affinity, HDR histogram latency instrumentation, zero-allocation verification test (Wave 2, depends on 06-01)
+- [ ] 06-03-PLAN.md -- State persistence with bincode, crash recovery, Bybit DCP, enhanced graceful shutdown (Wave 3, depends on 06-01 + 06-02)
 
 ## Progress
 
@@ -138,4 +137,4 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6
 | 3. Minimum Viable Market Maker | 3/3 | Complete | 2026-02-16 |
 | 4. Paper Trading Engine and Signal Infrastructure | 4/4 | ✓ Complete | 2026-02-16 |
 | 5. Avellaneda-Stoikov and Signal Refinement | 3/3 | ✓ Complete | 2026-02-16 |
-| 6. Hardening and Performance | 0/4 | Not started | - |
+| 6. Hardening and Performance | 0/3 | Not started | - |
