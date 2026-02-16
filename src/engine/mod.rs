@@ -1,4 +1,5 @@
 pub mod quote_manager;
+pub mod hot_path;
 
 pub use quote_manager::QuoteManager;
 

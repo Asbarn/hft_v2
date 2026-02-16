@@ -101,6 +101,12 @@ ewma_fast_lambda = 0.86
 # EWMA slow volatility decay (smooth, ~17 sample warmup)
 ewma_slow_lambda = 0.94
 
+[performance]
+# CPU core ID for strategy thread (-1 = no pinning, 0+ = specific core)
+# strategy_core_id = -1
+# SPSC ring buffer capacity (must be power of 2, >= 64)
+# spsc_capacity = 1024
+
 [paper]
 # Trading mode: "paper" for simulation, "live" for real orders
 mode = "paper"

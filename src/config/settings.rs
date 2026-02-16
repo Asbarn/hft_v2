@@ -16,6 +16,8 @@ pub struct Config {
     pub observability: ObservabilityConfig,
     pub signals: SignalsConfig,
     pub paper: PaperConfig,
+    #[serde(default)]
+    pub performance: PerformanceConfig,
 }
 
 /// Strategy configuration for the quoting engine.
@@ -140,6 +142,34 @@ pub struct PaperConfig {
     pub latency_ms: u64,
     /// Trade log output directory
     pub trade_log_dir: String,
+}
+
+/// Performance tuning for the hot-path thread architecture (Phase 6).
+#[derive(Debug, Clone, Deserialize)]
+pub struct PerformanceConfig {
+    /// CPU core ID for the strategy thread (0-based). -1 = no pinning.
+    #[serde(default = "default_strategy_core_id")]
+    pub strategy_core_id: i32,
+    /// SPSC ring buffer capacity (number of HotPathEvent slots).
+    #[serde(default = "default_spsc_capacity")]
+    pub spsc_capacity: usize,
+}
+
+fn default_strategy_core_id() -> i32 {
+    -1
+}
+
+fn default_spsc_capacity() -> usize {
+    1024
+}
+
+impl Default for PerformanceConfig {
+    fn default() -> Self {
+        Self {
+            strategy_core_id: default_strategy_core_id(),
+            spsc_capacity: default_spsc_capacity(),
+        }
+    }
 }
 
 /// Exchange connection settings.

@@ -284,6 +284,23 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
         config.signals.ewma_slow_lambda
     );
 
+    // Performance validation
+    ensure!(
+        config.performance.strategy_core_id >= -1,
+        "performance.strategy_core_id must be >= -1, got {}",
+        config.performance.strategy_core_id
+    );
+    ensure!(
+        config.performance.spsc_capacity >= 64,
+        "performance.spsc_capacity must be >= 64, got {}",
+        config.performance.spsc_capacity
+    );
+    ensure!(
+        config.performance.spsc_capacity.is_power_of_two(),
+        "performance.spsc_capacity must be a power of 2, got {}",
+        config.performance.spsc_capacity
+    );
+
     // Paper trading validation
     ensure!(
         config.paper.mode == "paper" || config.paper.mode == "live",
@@ -313,7 +330,8 @@ mod tests {
     use super::*;
     use crate::config::settings::{
         AsConfig, BookConfig, ExchangeConfig, ExecutionConfig, FeedConfig, LoggingConfig,
-        ObservabilityConfig, PaperConfig, RiskConfig, SignalsConfig, StrategyConfig, SymbolConfig,
+        ObservabilityConfig, PaperConfig, PerformanceConfig, RiskConfig, SignalsConfig,
+        StrategyConfig, SymbolConfig,
     };
 
     fn valid_config() -> Config {
@@ -381,6 +399,7 @@ mod tests {
                 latency_ms: 100,
                 trade_log_dir: "./data".to_string(),
             },
+            performance: PerformanceConfig::default(),
         }
     }
 
