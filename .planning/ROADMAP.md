@@ -17,7 +17,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 3: Minimum Viable Market Maker** - Fixed-spread quoting with inventory management and risk checks on live data
 - [x] **Phase 4: Paper Trading Engine and Signal Infrastructure** - Queue-based fill simulation and shared signal computation layer
 - [x] **Phase 5: Avellaneda-Stoikov and Signal Refinement** - Academic market-making model replaces fixed-spread, full signal suite operational
-- [ ] **Phase 6: Hardening and Performance** - State persistence, crash recovery, SPSC ring buffer, CPU pinning, latency instrumentation
+- [x] **Phase 6: Hardening and Performance** - State persistence, crash recovery, SPSC ring buffer, CPU pinning, latency instrumentation
 
 ## Phase Details
 
@@ -121,9 +121,9 @@ Plans:
 **Plans**: 3 plans in 3 waves (sequential)
 
 Plans:
-- [ ] 06-01-PLAN.md -- SPSC ring buffer integration, HotPathEvent/QuoteCommand types, std::thread strategy loop, feed-to-SPSC push (Wave 1)
-- [ ] 06-02-PLAN.md -- CPU pinning via core_affinity, HDR histogram latency instrumentation, zero-allocation verification test (Wave 2, depends on 06-01)
-- [ ] 06-03-PLAN.md -- State persistence with bincode, crash recovery, Bybit DCP, enhanced graceful shutdown (Wave 2, depends on 06-01)
+- [x] 06-01-PLAN.md -- SPSC ring buffer integration, HotPathEvent/QuoteCommand types, std::thread strategy loop, feed-to-SPSC push (Wave 1)
+- [x] 06-02-PLAN.md -- CPU pinning via core_affinity, HDR histogram latency instrumentation, zero-allocation verification test (Wave 2, depends on 06-01)
+- [x] 06-03-PLAN.md -- State persistence with bincode, crash recovery, Bybit DCP, enhanced graceful shutdown (Wave 2, depends on 06-01)
 
 ## Progress
 
@@ -137,4 +137,4 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6
 | 3. Minimum Viable Market Maker | 3/3 | Complete | 2026-02-16 |
 | 4. Paper Trading Engine and Signal Infrastructure | 4/4 | ✓ Complete | 2026-02-16 |
 | 5. Avellaneda-Stoikov and Signal Refinement | 3/3 | ✓ Complete | 2026-02-16 |
-| 6. Hardening and Performance | 0/3 | Not started | - |
+| 6. Hardening and Performance | 3/3 | ✓ Complete | 2026-02-16 |
