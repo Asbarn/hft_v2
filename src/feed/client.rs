@@ -12,6 +12,8 @@ use crate::book::book::ArrayOrderBook;
 use crate::book::maintenance::BookMaintainer;
 use crate::book::metrics::BookMetrics;
 use crate::config::Config;
+use crate::engine::hot_path::{HotPathEvent, HotPathEventType};
+use crate::signals::book_imbalance::compute_imbalance_n;
 use super::health::FeedHealthMonitor;
 use super::heartbeat::heartbeat_loop;
 use super::messages::WsMessage;
@@ -83,6 +85,388 @@ pub async fn run_feed_shared(
         &ticker_state,
     )
     .await
+}
+
+/// Run the WebSocket feed with SPSC event producer (Phase 6 architecture).
+///
+/// After each book update, extracts BBO/imbalances/microprice and pushes a
+/// `HotPathEvent::BookUpdate` through the SPSC producer. Ticker updates are
+/// pushed as `HotPathEvent::TickerUpdate`. The strategy thread receives all
+/// data through the ring buffer with zero mutex contention.
+///
+/// The ArrayOrderBook is still maintained on the I/O thread for BookMaintainer
+/// snapshot/delta application, but the strategy thread never touches it.
+pub async fn run_feed_spsc(
+    config: &Config,
+    book: Arc<Mutex<ArrayOrderBook>>,
+    health_monitor: Arc<Mutex<FeedHealthMonitor>>,
+    trade_buffer: Arc<Mutex<TradeBuffer>>,
+    mut event_producer: rtrb::Producer<HotPathEvent>,
+    epoch: std::time::Instant,
+) -> Result<()> {
+    let mut maintainer = BookMaintainer::with_shared_book(
+        book,
+        config.exchange.rest_url.clone(),
+        config.symbol.name.clone(),
+        config.book.comparison_interval_secs,
+    );
+    let mut health_wrapper = SharedHealthWrapper { inner: health_monitor };
+    let mut raw_logger = create_raw_logger(config);
+    let mut backoff_secs = INITIAL_BACKOFF_SECS;
+    let mut attempt: u64 = 0;
+
+    // Track cumulative volume for delta computation
+    let mut last_cumulative_volume: u64 = 0;
+    // Throttle SPSC-full warnings
+    let mut last_spsc_warn = Instant::now();
+
+    loop {
+        attempt += 1;
+        tracing::info!(
+            attempt,
+            url = %config.exchange.ws_public_url,
+            "Connecting to Bybit WebSocket (SPSC mode)"
+        );
+
+        let started = std::time::Instant::now();
+
+        match connect_and_run_spsc(
+            config,
+            &mut maintainer,
+            &mut health_wrapper,
+            &trade_buffer,
+            &mut event_producer,
+            epoch,
+            &mut last_cumulative_volume,
+            &mut last_spsc_warn,
+            &mut raw_logger,
+        )
+        .await
+        {
+            Ok(()) => {
+                tracing::info!(attempt, "WebSocket connection closed cleanly, reconnecting");
+            }
+            Err(e) => {
+                tracing::error!(attempt, error = %e, "WebSocket connection error");
+            }
+        }
+
+        backoff_secs = compute_backoff(started, backoff_secs, &mut attempt);
+        let sleep_secs = apply_jitter(backoff_secs);
+
+        tracing::info!(
+            backoff_secs = sleep_secs,
+            next_attempt = attempt + 1,
+            "Waiting before reconnection"
+        );
+        sleep(Duration::from_secs(sleep_secs)).await;
+
+        backoff_secs = (backoff_secs * 2).min(MAX_BACKOFF_SECS);
+    }
+}
+
+/// Connect and run with SPSC event producer (Phase 6).
+/// After each book update, pushes HotPathEvent through the SPSC ring buffer.
+#[allow(clippy::too_many_arguments)]
+async fn connect_and_run_spsc(
+    config: &Config,
+    maintainer: &mut BookMaintainer,
+    health: &mut SharedHealthWrapper,
+    trade_buffer: &Arc<Mutex<TradeBuffer>>,
+    event_producer: &mut rtrb::Producer<HotPathEvent>,
+    epoch: std::time::Instant,
+    last_cumulative_volume: &mut u64,
+    last_spsc_warn: &mut Instant,
+    raw_logger: &mut Option<RawMessageLogger>,
+) -> Result<()> {
+    let (sink, mut stream) = connect_and_subscribe(&config.exchange.ws_public_url, &config.symbol.name).await?;
+
+    let heartbeat_handle = tokio::spawn(heartbeat_loop(sink));
+
+    let tick_size_recip = config.symbol.tick_size_recip();
+    let lot_size_recip = config.symbol.lot_size_recip();
+
+    let mut last_metrics_log = Instant::now();
+    let mut last_resnapshot_check = Instant::now();
+    let mut raw_log_counter: u64 = 0;
+
+    // Ticker state owned by feed (not shared) - used to extract funding data for SPSC push
+    let mut local_ticker_state = TickerState::new(&config.symbol.name);
+
+    while let Some(msg_result) = stream.next().await {
+        // Process the raw message: update book, trade buffer, ticker state
+        let mut is_book_update = false;
+        let mut is_ticker_update = false;
+        let mut ticker_has_funding = false;
+
+        match &msg_result {
+            Ok(Message::Text(text)) => {
+                if let Some(logger) = raw_logger.as_mut() {
+                    let _ = logger.log_message(text.as_bytes());
+                    raw_log_counter += 1;
+                    if raw_log_counter.is_multiple_of(RAW_LOG_FLUSH_INTERVAL) {
+                        let _ = logger.flush();
+                    }
+                }
+
+                if let Ok(ws_msg) = serde_json::from_str::<WsMessage>(text) {
+                    let result = handle_message_spsc(
+                        &ws_msg,
+                        maintainer,
+                        trade_buffer,
+                        &mut local_ticker_state,
+                        tick_size_recip,
+                        lot_size_recip,
+                    );
+                    is_book_update = result.0;
+                    is_ticker_update = result.1;
+                    ticker_has_funding = result.2;
+                    if is_book_update || is_ticker_update {
+                        health.record_update();
+                    }
+                }
+            }
+            Ok(Message::Binary(data)) => {
+                if let Some(logger) = raw_logger.as_mut() {
+                    let _ = logger.log_message(data);
+                    raw_log_counter += 1;
+                    if raw_log_counter.is_multiple_of(RAW_LOG_FLUSH_INTERVAL) {
+                        let _ = logger.flush();
+                    }
+                }
+
+                if let Ok(ws_msg) = serde_json::from_slice::<WsMessage>(data) {
+                    let result = handle_message_spsc(
+                        &ws_msg,
+                        maintainer,
+                        trade_buffer,
+                        &mut local_ticker_state,
+                        tick_size_recip,
+                        lot_size_recip,
+                    );
+                    is_book_update = result.0;
+                    is_ticker_update = result.1;
+                    ticker_has_funding = result.2;
+                    if is_book_update || is_ticker_update {
+                        health.record_update();
+                    }
+                }
+            }
+            Ok(Message::Close(frame)) => {
+                tracing::warn!(?frame, "WebSocket close frame received");
+            }
+            Ok(Message::Ping(_)) => {
+                tracing::trace!("WebSocket protocol ping received");
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::error!(error = %e, "WebSocket read error");
+            }
+        }
+
+        if matches!(msg_result, Ok(Message::Close(_)) | Err(_)) {
+            break;
+        }
+
+        // Push HotPathEvent through SPSC after book update
+        if is_book_update {
+            let book = maintainer.book();
+            if book.is_initialized() {
+                if let (Some(best_bid), Some(best_ask)) = (book.best_bid(), book.best_ask()) {
+                    let bid_ticks = best_bid.as_ticks();
+                    let ask_ticks = best_ask.as_ticks();
+                    let bid_qty = book.best_bid_qty().as_raw();
+                    let ask_qty = book.best_ask_qty().as_raw();
+                    let total_qty = bid_qty as f64 + ask_qty as f64;
+                    let microprice = if total_qty > 0.0 {
+                        (bid_ticks as f64 * ask_qty as f64 + ask_ticks as f64 * bid_qty as f64) / total_qty
+                    } else {
+                        ((bid_ticks + ask_ticks) / 2) as f64
+                    };
+                    let imb5 = compute_imbalance_n(&book, 5);
+                    let imb10 = compute_imbalance_n(&book, 10);
+
+                    // Compute trade volume delta
+                    let current_cum_vol = { trade_buffer.lock().unwrap().cumulative_volume() };
+                    let vol_delta = current_cum_vol.saturating_sub(*last_cumulative_volume);
+                    *last_cumulative_volume = current_cum_vol;
+
+                    let event = HotPathEvent {
+                        event_type: HotPathEventType::BookUpdate,
+                        timestamp_ns: epoch.elapsed().as_nanos() as u64,
+                        mid_ticks: (bid_ticks + ask_ticks) / 2,
+                        bid_price_ticks: bid_ticks,
+                        bid_qty,
+                        ask_price_ticks: ask_ticks,
+                        ask_qty,
+                        spread_ticks: ask_ticks - bid_ticks,
+                        microprice,
+                        imbalance_5: imb5,
+                        imbalance_10: imb10,
+                        book_initialized: true,
+                        trade_volume_since_last: vol_delta,
+                        ..Default::default()
+                    };
+
+                    if event_producer.push(event).is_err() {
+                        // SPSC full -- strategy thread falling behind
+                        if last_spsc_warn.elapsed().as_secs() >= 1 {
+                            tracing::warn!("SPSC event buffer full, dropping BookUpdate (strategy thread behind)");
+                            *last_spsc_warn = Instant::now();
+                        }
+                    }
+                }
+            }
+        }
+
+        // Push TickerUpdate through SPSC when funding data arrives
+        if is_ticker_update && ticker_has_funding {
+            let funding_rate = local_ticker_state.funding_rate_f64().unwrap_or(f64::NAN);
+            let next_funding_time = local_ticker_state
+                .next_funding_time
+                .as_ref()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+
+            let event = HotPathEvent {
+                event_type: HotPathEventType::TickerUpdate,
+                timestamp_ns: epoch.elapsed().as_nanos() as u64,
+                funding_rate,
+                next_funding_time,
+                ..Default::default()
+            };
+            let _ = event_producer.push(event);
+        }
+
+        health.check_stale();
+
+        if last_resnapshot_check.elapsed().as_secs() >= config.book.comparison_interval_secs {
+            if let Err(e) = maintainer.check_and_resnapshot().await {
+                tracing::error!(error = %e, "REST re-snapshot check failed");
+            }
+            last_resnapshot_check = Instant::now();
+        }
+
+        if last_metrics_log.elapsed().as_secs() >= config.feed.metrics_log_interval_secs {
+            log_book_metrics(maintainer, config);
+            last_metrics_log = Instant::now();
+        }
+    }
+
+    if let Some(logger) = raw_logger.as_mut() {
+        let _ = logger.flush();
+    }
+
+    heartbeat_handle.abort();
+    let _ = heartbeat_handle.await;
+
+    Ok(())
+}
+
+/// Handle a parsed WebSocket message for SPSC mode.
+/// Returns (is_book_update, is_ticker_update, ticker_has_funding).
+fn handle_message_spsc(
+    msg: &WsMessage,
+    maintainer: &mut BookMaintainer,
+    trade_buffer: &Arc<Mutex<TradeBuffer>>,
+    ticker_state: &mut TickerState,
+    tick_size_recip: f64,
+    lot_size_recip: f64,
+) -> (bool, bool, bool) {
+    if msg.is_sub_response() {
+        let success = msg.success.unwrap_or(false);
+        tracing::info!(
+            success,
+            ret_msg = msg.ret_msg.as_deref().unwrap_or(""),
+            conn_id = msg.conn_id.as_deref().unwrap_or(""),
+            req_id = msg.req_id.as_deref().unwrap_or(""),
+            "Subscription response"
+        );
+        (false, false, false)
+    } else if msg.is_pong() {
+        tracing::debug!(
+            req_id = msg.req_id.as_deref().unwrap_or(""),
+            "Heartbeat pong received"
+        );
+        (false, false, false)
+    } else if msg.is_orderbook() && (msg.is_snapshot() || msg.is_delta()) {
+        if let Some(data) = msg.as_orderbook_data() {
+            let msg_type = msg.msg_type.as_deref().unwrap_or("delta");
+
+            if msg.is_snapshot() {
+                let best_bid = data.b.first().map(|l| format!("{}@{}", l[0], l[1]));
+                let best_ask = data.a.first().map(|l| format!("{}@{}", l[0], l[1]));
+                tracing::info!(
+                    symbol = %data.s,
+                    bids = data.b.len(),
+                    asks = data.a.len(),
+                    update_id = data.u,
+                    seq = data.seq,
+                    best_bid = best_bid.as_deref().unwrap_or("none"),
+                    best_ask = best_ask.as_deref().unwrap_or("none"),
+                    "Orderbook snapshot"
+                );
+            } else {
+                tracing::debug!(
+                    symbol = %data.s,
+                    bid_changes = data.b.len(),
+                    ask_changes = data.a.len(),
+                    update_id = data.u,
+                    seq = data.seq,
+                    "Orderbook delta"
+                );
+            }
+
+            maintainer.handle_orderbook_message(msg_type, &data, msg.ts.unwrap_or(0));
+            (true, false, false)
+        } else {
+            (false, false, false)
+        }
+    } else if msg.is_trade() {
+        if let Some(trades) = msg.as_trade_data() {
+            {
+                trade_buffer.lock().unwrap().push_from_trade_data(&trades, tick_size_recip, lot_size_recip);
+            }
+            if let Some(last) = trades.last() {
+                tracing::debug!(
+                    price = %last.p,
+                    qty = %last.v,
+                    side = %last.side,
+                    trade_count = trades.len(),
+                    "Trade"
+                );
+            }
+            // Trades are accumulated via TradeBuffer.cumulative_volume; no separate SPSC push
+            (false, false, false)
+        } else {
+            (false, false, false)
+        }
+    } else if msg.is_ticker() {
+        if let Some(data) = msg.as_ticker_data() {
+            let has_funding = data.funding_rate.is_some();
+            ticker_state.update(&data);
+
+            if has_funding {
+                tracing::info!(
+                    funding_rate = data.funding_rate.as_deref().unwrap_or(""),
+                    mark_price = data.mark_price.as_deref().unwrap_or(""),
+                    last_price = data.last_price.as_deref().unwrap_or(""),
+                    "Ticker update (funding rate)"
+                );
+            } else {
+                tracing::debug!(
+                    last_price = data.last_price.as_deref().unwrap_or(""),
+                    "Ticker delta"
+                );
+            }
+            (false, true, has_funding)
+        } else {
+            (false, false, false)
+        }
+    } else {
+        tracing::trace!(?msg, "Unhandled WebSocket message");
+        (false, false, false)
+    }
 }
 
 /// Wrapper around shared FeedHealthMonitor for the feed loop.

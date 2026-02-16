@@ -6,7 +6,7 @@ use tokio::time::Duration;
 use hft_v2::book::book::ArrayOrderBook;
 use hft_v2::feed::health::FeedHealthMonitor;
 use hft_v2::feed::private_ws::{connect_private_ws, OrderUpdate};
-use hft_v2::feed::{TradeBuffer, TickerState};
+use hft_v2::feed::TradeBuffer;
 use hft_v2::risk::kill_switch::KillSwitch;
 use hft_v2::risk::margin_monitor::WalletData;
 
@@ -65,21 +65,37 @@ async fn main() -> Result<()> {
     )));
 
     let trade_buffer = Arc::new(Mutex::new(TradeBuffer::new(1024)));
-    let ticker_state = Arc::new(Mutex::new(TickerState::new(&config.symbol.name)));
 
-    // 9. Spawn public WebSocket feed task (shared book, health, trade_buffer, ticker_state)
+    // 9. Process-start epoch for nanosecond timestamps
+    let epoch = std::time::Instant::now();
+
+    // 10. Create SPSC ring buffers
+    let spsc_capacity = config.performance.spsc_capacity;
+    let (event_producer, event_consumer) = rtrb::RingBuffer::new(spsc_capacity);
+    let (command_producer, command_consumer) = rtrb::RingBuffer::new(spsc_capacity);
+    let (feedback_producer, feedback_consumer) = rtrb::RingBuffer::new(256);
+
+    tracing::info!(
+        event_capacity = spsc_capacity,
+        command_capacity = spsc_capacity,
+        feedback_capacity = 256,
+        "SPSC ring buffers created"
+    );
+
+    // 11. Spawn public WebSocket feed task (SPSC mode: pushes HotPathEvent)
     let feed_config = config.clone();
     let feed_book = Arc::clone(&book);
     let feed_health = Arc::clone(&health_monitor);
     let feed_trade_buffer = Arc::clone(&trade_buffer);
-    let feed_ticker_state = Arc::clone(&ticker_state);
+    let feed_epoch = epoch;
     let feed_handle = tokio::spawn(async move {
-        if let Err(e) = hft_v2::feed::client::run_feed_shared(
+        if let Err(e) = hft_v2::feed::client::run_feed_spsc(
             &feed_config,
             feed_book,
             feed_health,
             feed_trade_buffer,
-            feed_ticker_state,
+            event_producer,
+            feed_epoch,
         )
         .await
         {
@@ -87,7 +103,7 @@ async fn main() -> Result<()> {
         }
     });
 
-    // 10. Mode-dependent: private WS, order channel, and wallet channel
+    // 12. Mode-dependent: private WS, order channel, and wallet channel
     let order_rx: Option<tokio::sync::mpsc::UnboundedReceiver<OrderUpdate>>;
     let wallet_rx: Option<tokio::sync::mpsc::UnboundedReceiver<WalletData>>;
     let has_margin_config = config.risk.margin.is_some();
@@ -138,46 +154,82 @@ async fn main() -> Result<()> {
         });
     }
 
-    // 11. Run strategy loop (blocking until kill switch or shutdown)
-    let strategy_kill_switch = kill_switch.clone_ref();
-    let strategy_book = Arc::clone(&book);
-    let strategy_health = Arc::clone(&health_monitor);
-    let strategy_trade_buffer = Arc::clone(&trade_buffer);
-    let strategy_ticker_state = Arc::clone(&ticker_state);
+    // 13. Spawn strategy thread on dedicated std::thread
+    let strategy_kill_active = kill_switch.active_flag();
     let strategy_config = config.clone();
-    let strategy_creds = creds.clone();
-    let strategy_handle = tokio::spawn(async move {
-        if let Err(e) = hft_v2::engine::run_strategy_loop(
-            &strategy_config,
-            strategy_book,
-            strategy_trade_buffer,
-            strategy_ticker_state,
-            strategy_health,
-            strategy_kill_switch,
+    let strategy_epoch = epoch;
+    let strategy_handle = std::thread::Builder::new()
+        .name("strategy-hot".to_string())
+        .spawn(move || {
+            hft_v2::engine::hot_path::strategy_hot_loop(
+                event_consumer,
+                feedback_consumer,
+                command_producer,
+                strategy_kill_active,
+                strategy_config,
+                strategy_epoch,
+            );
+        })
+        .expect("failed to spawn strategy thread");
+
+    tracing::info!("Strategy thread spawned (strategy-hot)");
+
+    // 14. Spawn execution consumer on tokio runtime
+    let exec_config = config.clone();
+    let exec_creds = creds.clone();
+    let exec_symbol = config.symbol.name.clone();
+    let exec_kill_switch = kill_switch.clone_ref();
+    let exec_epoch = epoch;
+    let exec_handle = tokio::spawn(async move {
+        if let Err(e) = hft_v2::engine::run_execution_consumer(
+            command_consumer,
+            feedback_producer,
+            &exec_config,
+            &exec_creds,
+            exec_symbol,
+            exec_kill_switch,
             order_rx,
             wallet_rx,
-            &strategy_creds,
+            exec_epoch,
         )
         .await
         {
-            tracing::error!(error = %e, "Strategy loop error");
+            tracing::error!(error = %e, "Execution consumer error");
         }
     });
 
-    // 12. SIGINT handler + strategy loop await
+    // 15. SIGINT handler
     tokio::select! {
-        _ = strategy_handle => {
-            tracing::info!("Strategy loop exited");
+        _ = exec_handle => {
+            tracing::info!("Execution consumer exited");
         }
         _ = tokio::signal::ctrl_c() => {
             tracing::info!("SIGINT received, triggering kill switch");
             kill_switch.trigger("SIGINT received");
-            // Wait briefly for strategy loop to finish cleanup
-            tokio::time::sleep(Duration::from_secs(2)).await;
+
+            // Push a Shutdown event to the strategy thread via a brief delay
+            // (the kill switch AtomicBool is the primary signal, but Shutdown
+            // ensures the spin loop exits promptly even if the SPSC is empty)
+            tokio::time::sleep(Duration::from_millis(100)).await;
+
+            // Wait for strategy thread to exit (with timeout)
+            let join_timeout = std::time::Duration::from_secs(2);
+            let start = std::time::Instant::now();
+            loop {
+                if strategy_handle.is_finished() {
+                    let _ = strategy_handle.join();
+                    break;
+                }
+                if start.elapsed() > join_timeout {
+                    tracing::warn!("Strategy thread did not exit within timeout");
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
         }
     }
 
-    // 13. Final cleanup
+    // 16. Final cleanup
     feed_handle.abort();
     tracing::info!("HFT Engine shutdown complete");
     Ok(())

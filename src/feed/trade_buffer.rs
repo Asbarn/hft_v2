@@ -21,6 +21,9 @@ pub struct TradeBuffer {
     capacity: usize,
     head: usize,
     count: usize,
+    /// Running cumulative volume in lots (never resets). Used by Phase 6 SPSC
+    /// architecture to compute trade_volume_since_last delta per BookUpdate push.
+    cumulative_volume: u64,
 }
 
 impl TradeBuffer {
@@ -31,11 +34,13 @@ impl TradeBuffer {
             capacity,
             head: 0,
             count: 0,
+            cumulative_volume: 0,
         }
     }
 
     /// Push a new trade into the buffer. Overwrites oldest if full.
     pub fn push(&mut self, trade: Trade) {
+        self.cumulative_volume += trade.qty.as_raw();
         if self.buffer.len() < self.capacity {
             self.buffer.push(trade);
         } else {
@@ -91,6 +96,12 @@ impl TradeBuffer {
         let len = self.count;
         let buf_len = self.buffer.len();
         (0..len).map(move |i| &self.buffer[(start + i) % buf_len])
+    }
+
+    /// Running cumulative trade volume in lots (never resets).
+    /// Used by the SPSC feed to compute per-BookUpdate trade volume deltas.
+    pub fn cumulative_volume(&self) -> u64 {
+        self.cumulative_volume
     }
 
     /// Get the most recent trade (if any).
