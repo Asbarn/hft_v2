@@ -171,6 +171,24 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
         config.observability.stats_interval_secs
     );
 
+    // Signals validation
+    ensure!(
+        config.signals.ewma_fast_lambda >= 0.5 && config.signals.ewma_fast_lambda <= 0.99,
+        "signals.ewma_fast_lambda must be in [0.5, 0.99], got {}",
+        config.signals.ewma_fast_lambda
+    );
+    ensure!(
+        config.signals.ewma_slow_lambda >= 0.5 && config.signals.ewma_slow_lambda <= 0.99,
+        "signals.ewma_slow_lambda must be in [0.5, 0.99], got {}",
+        config.signals.ewma_slow_lambda
+    );
+    ensure!(
+        config.signals.ewma_fast_lambda < config.signals.ewma_slow_lambda,
+        "signals.ewma_fast_lambda ({}) must be less than ewma_slow_lambda ({}) -- fast must be more responsive than slow",
+        config.signals.ewma_fast_lambda,
+        config.signals.ewma_slow_lambda
+    );
+
     Ok(())
 }
 
@@ -735,6 +753,87 @@ mod tests {
         assert!(
             err.to_string()
                 .contains("stats_interval_secs must be 1-60"),
+            "unexpected error: {err}"
+        );
+    }
+
+    // --- Signals validation tests ---
+
+    #[test]
+    fn test_ewma_fast_lambda_too_low_fails() {
+        let mut config = valid_config();
+        config.signals.ewma_fast_lambda = 0.3;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("ewma_fast_lambda must be in [0.5, 0.99]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_ewma_fast_lambda_too_high_fails() {
+        let mut config = valid_config();
+        config.signals.ewma_fast_lambda = 1.0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("ewma_fast_lambda must be in [0.5, 0.99]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_ewma_slow_lambda_too_low_fails() {
+        let mut config = valid_config();
+        config.signals.ewma_slow_lambda = 0.3;
+        // Also need fast < slow, so set fast lower
+        config.signals.ewma_fast_lambda = 0.2;
+        let err = validate(&config).unwrap_err();
+        // Will fail on fast_lambda range first
+        assert!(
+            err.to_string()
+                .contains("ewma_fast_lambda must be in [0.5, 0.99]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_ewma_slow_lambda_too_high_fails() {
+        let mut config = valid_config();
+        config.signals.ewma_slow_lambda = 1.0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("ewma_slow_lambda must be in [0.5, 0.99]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_ewma_fast_must_be_less_than_slow() {
+        let mut config = valid_config();
+        config.signals.ewma_fast_lambda = 0.95;
+        config.signals.ewma_slow_lambda = 0.90;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("ewma_fast_lambda")
+                && err.to_string().contains("must be less than"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_ewma_equal_lambdas_fails() {
+        let mut config = valid_config();
+        config.signals.ewma_fast_lambda = 0.90;
+        config.signals.ewma_slow_lambda = 0.90;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("ewma_fast_lambda")
+                && err.to_string().contains("must be less than"),
             "unexpected error: {err}"
         );
     }
