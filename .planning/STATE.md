@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-02-15)
 ## Current Position
 
 Phase: 5 of 6 (Avellaneda-Stoikov and Signal Refinement)
-Plan: 1 of 3 in current phase (complete)
-Status: Plan 05-01 complete, proceeding to 05-02
-Last activity: 2026-02-16 -- Plan 05-01 complete: A-S pure math and config (TDD, 27 tests)
+Plan: 2 of 3 in current phase (complete)
+Status: Plan 05-03 complete, proceeding to 05-02
+Last activity: 2026-02-16 -- Plan 05-03 complete: Margin monitoring (RISK-11) with wallet WS, tiered risk response, 20 new tests
 
-Progress: [████████▓░] 83%
+Progress: [█████████░] 89%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 15
-- Average duration: 7.9 min
-- Total execution time: 1.97 hours
+- Total plans completed: 16
+- Average duration: 8.0 min
+- Total execution time: 2.12 hours
 
 **By Phase:**
 
@@ -31,11 +31,11 @@ Progress: [████████▓░] 83%
 | 02-order-book | 4/4 | 40 min | 10.0 min |
 | 03-market-maker | 3/3 | 26 min | 8.7 min |
 | 04-signals | 4/4 | 33 min | 8.3 min |
-| 05-avellaneda-stoikov | 1/3 | 7 min | 7.0 min |
+| 05-avellaneda-stoikov | 2/3 | 16 min | 8.0 min |
 
 **Recent Trend:**
-- Last 5 plans: 04-02 (13 min), 04-03 (7 min), 04-04 (3 min), 05-01 (7 min)
-- Trend: TDD math plan completed in 7 min with 27 tests -- pure functions are fast to implement and verify
+- Last 5 plans: 04-03 (7 min), 04-04 (3 min), 05-01 (7 min), 05-03 (9 min)
+- Trend: Margin monitoring with 3-task cross-cutting integration (risk + feed + engine) completed in 9 min
 
 *Updated after each plan completion*
 
@@ -115,6 +115,11 @@ Recent decisions affecting current work:
 - [05-01]: OFI skew additive to reservation price: positive log_ofi shifts UP (sell into buying pressure)
 - [05-01]: Conditional validation: fixed_spread fields validated only for fixed_spread strategy type
 - [05-01]: AsConfig as Option<> with serde(default) for backward-compatible config extension
+- [05-03]: Explicit serde rename per field for accountIMRate/accountMMRate (rename_all=camelCase mishandles consecutive uppercase)
+- [05-03]: Margin check at risk priority 1.5 (between kill switch and stale data) -- emergency flatten fires immediately
+- [05-03]: REST seeding best-effort for margin state (wallet WS has no snapshot on subscribe, only deltas)
+- [05-03]: Base max position stored separately so ReduceLimits -> Normal transition restores original limits
+- [05-03]: Optional wallet channel: only created when margin config exists, None for backward compatibility
 
 ### Pending Todos
 
@@ -129,5 +134,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-16
-Stopped at: Completed 05-01-PLAN.md (A-S pure math and config: reservation price, optimal spread, kappa, dynamic gamma, tau, flattening, compute()). Next: 05-02 (integration into Strategy enum and engine)
+Stopped at: Completed 05-03-PLAN.md (margin monitoring: MarginMonitor, wallet WS, tiered risk response, REST seeding, 309 total tests). Next: 05-02 (A-S integration into Strategy enum and engine)
 Resume file: None
