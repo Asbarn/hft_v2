@@ -5,23 +5,23 @@
 See: .planning/PROJECT.md (updated 2026-02-15)
 
 **Core value:** The shared signal infrastructure computed once per tick and consumed by all strategies must be correct, fast, and zero-allocation -- everything else builds on this foundation
-**Current focus:** Phase 4 complete (incl. UAT gap closure) -- Signal infrastructure and paper trading fully integrated
+**Current focus:** Phase 5 in progress -- Avellaneda-Stoikov pricing model and signal refinement
 
 ## Current Position
 
-Phase: 4 of 6 (Paper Trading and Signals) -- COMPLETE
-Plan: 4 of 4 in current phase (complete, incl. gap closure)
-Status: Phase complete (UAT gaps resolved)
-Last activity: 2026-02-16 -- Plan 04-04 complete: UAT gap closure (rolling-window OFI, warmup log visibility)
+Phase: 5 of 6 (Avellaneda-Stoikov and Signal Refinement)
+Plan: 1 of 3 in current phase (complete)
+Status: Plan 05-01 complete, proceeding to 05-02
+Last activity: 2026-02-16 -- Plan 05-01 complete: A-S pure math and config (TDD, 27 tests)
 
-Progress: [████████░░] 80%
+Progress: [████████▓░] 83%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 14
+- Total plans completed: 15
 - Average duration: 7.9 min
-- Total execution time: 1.85 hours
+- Total execution time: 1.97 hours
 
 **By Phase:**
 
@@ -31,10 +31,11 @@ Progress: [████████░░] 80%
 | 02-order-book | 4/4 | 40 min | 10.0 min |
 | 03-market-maker | 3/3 | 26 min | 8.7 min |
 | 04-signals | 4/4 | 33 min | 8.3 min |
+| 05-avellaneda-stoikov | 1/3 | 7 min | 7.0 min |
 
 **Recent Trend:**
-- Last 5 plans: 04-01 (10 min), 04-02 (13 min), 04-03 (7 min), 04-04 (3 min)
-- Trend: Gap closure plan fastest yet (3 min) -- targeted fix with clear root cause from debug sessions
+- Last 5 plans: 04-02 (13 min), 04-03 (7 min), 04-04 (3 min), 05-01 (7 min)
+- Trend: TDD math plan completed in 7 min with 27 tests -- pure functions are fast to implement and verify
 
 *Updated after each plan completion*
 
@@ -109,6 +110,11 @@ Recent decisions affecting current work:
 - [04-04]: OFI rolling window 50 ticks (5s at 100ms) -- standard Cont et al. accumulation for liquid markets
 - [04-04]: Running sum pattern (VecDeque + add/subtract) for O(1) per-tick OFI update
 - [04-04]: warmup_logged_once boolean flag fires first warmup log immediately, preserving 5s throttle for edge cases
+- [05-01]: Kappa derived from spread bounds (Hummingbot approach), not online MLE -- inverts A-S spread formula
+- [05-01]: Session auto-resets when tau hits 0.001 floor for rolling 24/7 crypto sessions
+- [05-01]: OFI skew additive to reservation price: positive log_ofi shifts UP (sell into buying pressure)
+- [05-01]: Conditional validation: fixed_spread fields validated only for fixed_spread strategy type
+- [05-01]: AsConfig as Option<> with serde(default) for backward-compatible config extension
 
 ### Pending Todos
 
@@ -123,5 +129,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-16
-Stopped at: Completed 04-04-PLAN.md (UAT gap closure: rolling-window OFI, warmup log visibility). Phase 4 fully complete including UAT. Next: Phase 5 (Avellaneda-Stoikov pricing model)
+Stopped at: Completed 05-01-PLAN.md (A-S pure math and config: reservation price, optimal spread, kappa, dynamic gamma, tau, flattening, compute()). Next: 05-02 (integration into Strategy enum and engine)
 Resume file: None
