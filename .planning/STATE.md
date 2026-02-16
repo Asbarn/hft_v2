@@ -5,23 +5,23 @@
 See: .planning/PROJECT.md (updated 2026-02-15)
 
 **Core value:** The shared signal infrastructure computed once per tick and consumed by all strategies must be correct, fast, and zero-allocation -- everything else builds on this foundation
-**Current focus:** Phase 6 in progress -- Hardening and performance optimization
+**Current focus:** Phase 6 COMPLETE -- All 6 phases finished
 
 ## Current Position
 
 Phase: 6 of 6 (Hardening and Performance)
-Plan: 2 of 3 in current phase (1 remaining)
-Status: Phase 06 in progress -- Plan 02 complete
-Last activity: 2026-02-16 -- Plan 06-02 complete: CPU pinning via core_affinity, HDR histogram latency instrumentation, zero-allocation test (349 tests passing)
+Plan: 3 of 3 in current phase (0 remaining)
+Status: Phase 06 COMPLETE -- All plans executed
+Last activity: 2026-02-16 -- Plan 06-03 complete: State persistence with bincode, crash recovery with exchange reconciliation, Bybit DCP, enhanced graceful shutdown (349 tests passing)
 
-Progress: [██████████] 97%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 19
-- Average duration: 8.1 min
-- Total execution time: 2.53 hours
+- Total plans completed: 20
+- Average duration: 8.2 min
+- Total execution time: 2.70 hours
 
 **By Phase:**
 
@@ -32,11 +32,11 @@ Progress: [██████████] 97%
 | 03-market-maker | 3/3 | 26 min | 8.7 min |
 | 04-signals | 4/4 | 33 min | 8.3 min |
 | 05-avellaneda-stoikov | 3/3 | 21 min | 7.0 min |
-| 06-hardening | 2/3 | 20 min | 10.0 min |
+| 06-hardening | 3/3 | 30 min | 10.0 min |
 
 **Recent Trend:**
-- Last 5 plans: 05-03 (9 min), 05-02 (5 min), 06-01 (11 min), 06-02 (9 min)
-- Trend: CPU pinning + latency histograms took 9 min (2 tasks, 8 files) -- efficient instrumentation plan
+- Last 5 plans: 05-02 (5 min), 06-01 (11 min), 06-02 (9 min), 06-03 (10 min)
+- Trend: Hardening phase averaged 10 min/plan -- complex integration work with state persistence, recovery, and shutdown
 
 *Updated after each plan completion*
 
@@ -134,6 +134,12 @@ Recent decisions affecting current work:
 - [06-02]: alloc_counter as optional dep with count-alloc feature flag -- global allocator swap requires crate-level dependency, not dev-dep
 - [06-02]: Record values clamped with .max(1).min(1_000_000_000) instead of saturating_record to avoid panic paths
 - [06-02]: Risk check result captured before timestamp to ensure timing includes the full check even on rejection
+- [06-03]: Atomic temp-file-and-rename pattern for state writes: prevents corruption if process crashes mid-write
+- [06-03]: StateGuard wraps PersistedState and saves on Drop -- ensures persistence even on panic during stack unwinding
+- [06-03]: Exchange position is source of truth on recovery: if persisted state disagrees with exchange, exchange wins
+- [06-03]: DCP configured at startup after private WS connects -- server-side safety net (best-effort, failure doesn't abort)
+- [06-03]: Fixed-size [u8; 16] for symbol name in PersistedState avoids String allocation on save path
+- [06-03]: State saves on fills, periodic heartbeat (30s default), and clean shutdown -- NOT on every tick
 
 ### Pending Todos
 
@@ -148,5 +154,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-16
-Stopped at: Completed 06-02-PLAN.md (CPU pinning, HDR histogram latency instrumentation, zero-allocation test: 349 tests passing). Next: Plan 06-03 (state persistence and crash recovery)
+Stopped at: Completed 06-03-PLAN.md (State persistence, crash recovery, DCP, graceful shutdown: 349 tests passing). ALL PHASES COMPLETE.
 Resume file: None
