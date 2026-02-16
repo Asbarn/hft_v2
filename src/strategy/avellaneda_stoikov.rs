@@ -1,5 +1,5 @@
 use crate::book::metrics::BookMetrics;
-use crate::config::settings::{AsConfig, StrategyConfig};
+use crate::config::settings::StrategyConfig;
 use crate::core::types::{Price, Quantity};
 use crate::signals::BookSignals;
 
@@ -154,6 +154,12 @@ impl AvellanedaStoikovState {
     }
 
     /// Check if kappa should be recomputed based on sigma change or time elapsed.
+    ///
+    /// Kappa is recomputed when:
+    /// - Never computed before (cached_kappa <= 0)
+    /// - Sigma changed by >10% from the value at last kappa computation
+    /// - kappa_update_interval has elapsed since last recomputation
+    #[inline]
     fn should_recompute_kappa(&self, sigma: f64, now_ms: u64, interval_ms: u64) -> bool {
         if self.cached_kappa <= 0.0 {
             return true; // Never computed
