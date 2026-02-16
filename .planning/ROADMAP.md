@@ -16,7 +16,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: Order Book and Basic Execution** - L2 order book with sub-microsecond updates and order lifecycle management
 - [x] **Phase 3: Minimum Viable Market Maker** - Fixed-spread quoting with inventory management and risk checks on live data
 - [x] **Phase 4: Paper Trading Engine and Signal Infrastructure** - Queue-based fill simulation and shared signal computation layer
-- [ ] **Phase 5: Avellaneda-Stoikov and Signal Refinement** - Academic market-making model replaces fixed-spread, full signal suite operational
+- [x] **Phase 5: Avellaneda-Stoikov and Signal Refinement** - Academic market-making model replaces fixed-spread, full signal suite operational
 - [ ] **Phase 6: Hardening and Performance** - State persistence, crash recovery, SPSC ring buffer, CPU pinning, latency instrumentation
 
 ## Phase Details
@@ -104,9 +104,9 @@ Plans:
 **Plans**: 3 plans in 3 waves (sequential)
 
 Plans:
-- [ ] 05-01-PLAN.md -- A-S pure math: reservation price, optimal spread, kappa, dynamic gamma, tau, flattening, OFI skew (TDD, Wave 1)
-- [ ] 05-03-PLAN.md -- Margin monitoring: wallet WS, MarginMonitor, tiered risk response (Wave 2, depends on 05-01)
-- [ ] 05-02-PLAN.md -- Strategy enum integration, on_tick() signature, config validation, engine wiring (Wave 3, depends on 05-01 + 05-03)
+- [x] 05-01-PLAN.md -- A-S pure math: reservation price, optimal spread, kappa, dynamic gamma, tau, flattening, OFI skew (TDD, Wave 1)
+- [x] 05-03-PLAN.md -- Margin monitoring: wallet WS, MarginMonitor, tiered risk response (Wave 2, depends on 05-01)
+- [x] 05-02-PLAN.md -- Strategy enum integration, on_tick() signature, config validation, engine wiring (Wave 3, depends on 05-01 + 05-03)
 
 ### Phase 6: Hardening and Performance
 **Goal**: The engine is resilient to crashes, restarts cleanly, uses lock-free SPSC communication between threads, pins the hot path to a CPU core, and has latency instrumentation proving the performance budget
@@ -137,5 +137,5 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6
 | 2. Order Book and Basic Execution | 4/4 | Complete | 2026-02-15 |
 | 3. Minimum Viable Market Maker | 3/3 | Complete | 2026-02-16 |
 | 4. Paper Trading Engine and Signal Infrastructure | 4/4 | ✓ Complete | 2026-02-16 |
-| 5. Avellaneda-Stoikov and Signal Refinement | 0/3 | Planning complete | - |
+| 5. Avellaneda-Stoikov and Signal Refinement | 3/3 | ✓ Complete | 2026-02-16 |
 | 6. Hardening and Performance | 0/4 | Not started | - |
