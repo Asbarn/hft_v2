@@ -23,6 +23,7 @@ use crate::feed::ticker_state::TickerState;
 use crate::paper::PaperExecutionEngine;
 use crate::paper::trade_log::{TradeLogEntry, TradeLogger};
 use crate::risk::kill_switch::KillSwitch;
+use crate::risk::margin_monitor::{MarginAction, MarginMonitor, WalletData};
 use crate::risk::pre_trade::RiskManager;
 use crate::signals::book_imbalance::compute_imbalance_n;
 use crate::signals::{BookSignals, SignalEngine};
@@ -46,6 +47,7 @@ pub async fn run_strategy_loop(
     health_monitor: Arc<Mutex<FeedHealthMonitor>>,
     kill_switch: KillSwitch,
     mut order_rx: Option<tokio::sync::mpsc::UnboundedReceiver<OrderUpdate>>,
+    mut wallet_rx: Option<tokio::sync::mpsc::UnboundedReceiver<WalletData>>,
     creds: &Credentials,
 ) -> Result<()> {
     let is_paper_mode = config.paper.mode == "paper";
@@ -70,6 +72,20 @@ pub async fn run_strategy_loop(
         &config.book,
         kill_switch.clone_ref(),
     );
+
+    // Initialize margin monitor (RISK-11) -- only when margin config is present
+    let mut margin_monitor: Option<MarginMonitor> = config.risk.margin.as_ref().map(|mc| {
+        tracing::info!(
+            reduce_limits = mc.reduce_limits_im_rate,
+            cancel_unwind = mc.cancel_unwind_im_rate,
+            emergency_flatten = mc.emergency_flatten_im_rate,
+            "Margin monitor initialized"
+        );
+        MarginMonitor::new(mc)
+    });
+
+    // Base max position lots (for restoring after margin action changes)
+    let base_max_position_lots = config.strategy.max_position_lots;
 
     // Mode-specific initialization
     let mut paper_engine: Option<PaperExecutionEngine> = None;
@@ -150,6 +166,27 @@ pub async fn run_strategy_loop(
             }
         }
 
+        // Seed margin monitor from REST (best-effort, don't crash on failure)
+        if let Some(ref mut mm) = margin_monitor {
+            match rc.get_wallet_balance().await {
+                Ok(balance) => {
+                    mm.update_from_rest(balance.im_rate, balance.mm_rate, balance.equity);
+                    tracing::info!(
+                        im_rate = balance.im_rate,
+                        mm_rate = balance.mm_rate,
+                        equity = balance.equity,
+                        "Initial margin state loaded from REST"
+                    );
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        "Failed to seed margin state from REST, starting with zeros"
+                    );
+                }
+            }
+        }
+
         reconciler = Some(recon);
         rest_client = Some(rc);
     }
@@ -166,8 +203,9 @@ pub async fn run_strategy_loop(
     let mut last_warmup_log = std::time::Instant::now();
     let mut warmup_logged_once = false;
 
-    // Create a dummy receiver for paper mode (never yields)
+    // Create dummy receivers for modes that don't need them (never yields)
     let (_, mut dummy_rx) = tokio::sync::mpsc::unbounded_channel::<OrderUpdate>();
+    let (_, mut dummy_wallet_rx) = tokio::sync::mpsc::unbounded_channel::<WalletData>();
 
     let mode_str = if is_paper_mode { "PAPER" } else { "LIVE" };
     tracing::info!(
@@ -186,6 +224,13 @@ pub async fn run_strategy_loop(
             real_rx
         } else {
             &mut dummy_rx
+        };
+
+        // Choose which wallet_rx to use
+        let wrx = if let Some(ref mut real_wrx) = wallet_rx {
+            real_wrx
+        } else {
+            &mut dummy_wallet_rx
         };
 
         tokio::select! {
@@ -282,6 +327,25 @@ pub async fn run_strategy_loop(
                     last_mid_price = Some(metrics.mid_price);
                     last_spread_ticks = metrics.spread_ticks;
                     continue;
+                }
+
+                // f2. Update margin state on risk manager (RISK-11)
+                if let Some(ref mm) = margin_monitor {
+                    let action = mm.action();
+                    risk_manager.set_margin_action(action, mm.account_im_rate());
+                    match action {
+                        MarginAction::ReduceLimits => {
+                            let effective_max = mm.effective_max_position(base_max_position_lots);
+                            risk_manager.set_effective_max_position(effective_max);
+                        }
+                        MarginAction::Normal => {
+                            // Restore base position limits
+                            risk_manager.set_effective_max_position(base_max_position_lots);
+                        }
+                        _ => {
+                            // CancelAndUnwind / EmergencyFlatten: risk gate will reject
+                        }
+                    }
                 }
 
                 // g. Call strategy.on_tick -> QuoteIntent (still uses BookMetrics)
@@ -451,6 +515,18 @@ pub async fn run_strategy_loop(
                 }
             }
 
+            Some(wallet_data) = wrx.recv() => {
+                // Wallet margin update from private WS (RISK-11)
+                if let Some(ref mut mm) = margin_monitor {
+                    tracing::debug!(
+                        im_rate = %wallet_data.account_im_rate,
+                        mm_rate = %wallet_data.account_mm_rate,
+                        "Wallet margin update"
+                    );
+                    mm.update(&wallet_data);
+                }
+            }
+
             _ = stats_interval.tick() => {
                 // OBS-02: Periodic stats output with signal values
                 let position: i64;
@@ -496,8 +572,15 @@ pub async fn run_strategy_loop(
                         )
                     };
 
+                // Build margin portion of stats
+                let im_rate_str = if let Some(ref mm) = margin_monitor {
+                    format!("{:.4}", mm.account_im_rate())
+                } else {
+                    "N/A".to_string()
+                };
+
                 tracing::info!(
-                    "STATS | pos={pos} | rpnl={rpnl}t | upnl={upnl}t | spread={spread}t | mid={mid} | microprice={mp} | ofi={ofi} | vol_f={vf} | vol_s={vs} | imb5={imb5} | warm={warm} | ks={ks}",
+                    "STATS | pos={pos} | rpnl={rpnl}t | upnl={upnl}t | spread={spread}t | mid={mid} | microprice={mp} | ofi={ofi} | vol_f={vf} | vol_s={vs} | imb5={imb5} | im_rate={im} | warm={warm} | ks={ks}",
                     pos = position,
                     rpnl = rpnl,
                     upnl = upnl,
@@ -508,6 +591,7 @@ pub async fn run_strategy_loop(
                     vf = vol_f_str,
                     vs = vol_s_str,
                     imb5 = imb5_str,
+                    im = im_rate_str,
                     warm = warm_str,
                     ks = ks_status,
                 );

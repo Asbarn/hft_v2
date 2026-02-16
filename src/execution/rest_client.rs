@@ -156,6 +156,36 @@ pub struct OpenOrderListResult {
     pub list: Vec<OpenOrderInfo>,
 }
 
+/// Wallet balance information from GET /v5/account/wallet-balance.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WalletBalanceInfo {
+    /// Account initial margin rate (string, e.g., "0.016328").
+    #[serde(rename = "accountIMRate", default)]
+    pub account_im_rate: String,
+    /// Account maintenance margin rate (string).
+    #[serde(rename = "accountMMRate", default)]
+    pub account_mm_rate: String,
+    /// Total equity in account currency.
+    #[serde(default)]
+    pub total_equity: String,
+}
+
+/// Container for wallet balance result.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WalletBalanceResult {
+    pub list: Vec<WalletBalanceInfo>,
+}
+
+/// Parsed wallet balance for engine consumption.
+#[derive(Debug)]
+pub struct WalletBalance {
+    pub im_rate: f64,
+    pub mm_rate: f64,
+    pub equity: f64,
+}
+
 /// Response result from POST /v5/order/cancel-all.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -398,6 +428,48 @@ impl BybitRestClient {
         Ok(())
     }
 
+    /// Get wallet balance for margin monitoring via GET /v5/account/wallet-balance.
+    ///
+    /// Returns parsed IM rate, MM rate, and equity from the first account in the list.
+    /// Used to seed MarginMonitor on startup (wallet WS has no snapshot on subscribe).
+    /// Best-effort: returns error on failure, caller should continue with defaults.
+    pub async fn get_wallet_balance(&self) -> Result<WalletBalance> {
+        let query = "accountType=UNIFIED";
+        let timestamp = crate::feed::clock::server_time_ms();
+        let signature = self.sign(timestamp, query);
+
+        let resp = self
+            .client
+            .get(format!("{}/v5/account/wallet-balance?{}", self.base_url, query))
+            .header("X-BAPI-API-KEY", &self.api_key)
+            .header("X-BAPI-TIMESTAMP", timestamp.to_string())
+            .header("X-BAPI-SIGN", &signature)
+            .header("X-BAPI-RECV-WINDOW", self.recv_window.to_string())
+            .send()
+            .await?;
+
+        let response: ApiResponse<WalletBalanceResult> = resp.json().await?;
+        if response.ret_code != 0 {
+            return Err(anyhow!(
+                "get_wallet_balance failed: retCode={}, retMsg={}",
+                response.ret_code,
+                response.ret_msg
+            ));
+        }
+
+        let account = response
+            .result
+            .list
+            .first()
+            .ok_or_else(|| anyhow!("get_wallet_balance: empty account list"))?;
+
+        Ok(WalletBalance {
+            im_rate: account.account_im_rate.parse::<f64>().unwrap_or(0.0),
+            mm_rate: account.account_mm_rate.parse::<f64>().unwrap_or(0.0),
+            equity: account.total_equity.parse::<f64>().unwrap_or(0.0),
+        })
+    }
+
     /// Accessor for the base URL (used by strategy loop for position queries).
     pub fn base_url(&self) -> &str {
         &self.base_url
@@ -601,6 +673,38 @@ mod tests {
         assert_eq!(resp.ret_msg, "OK");
         assert_eq!(resp.result.order_id, "1234567890");
         assert_eq!(resp.result.order_link_id, "my_link_id");
+    }
+
+    #[test]
+    fn test_wallet_balance_deserialization() {
+        let json = r#"{
+            "retCode": 0,
+            "retMsg": "OK",
+            "result": {
+                "list": [{
+                    "accountIMRate": "0.016328",
+                    "accountMMRate": "0.003000",
+                    "totalEquity": "10013.00234",
+                    "totalWalletBalance": "10000.00000",
+                    "totalMarginBalance": "10013.00234",
+                    "totalAvailableBalance": "9849.55555",
+                    "totalPerpUPL": "13.00234",
+                    "totalInitialMargin": "163.44679",
+                    "totalMaintenanceMargin": "30.03901",
+                    "coin": [],
+                    "accountLTV": "",
+                    "accountType": "UNIFIED"
+                }]
+            },
+            "time": 1700000000000
+        }"#;
+
+        let resp: ApiResponse<WalletBalanceResult> = serde_json::from_str(json).unwrap();
+        assert_eq!(resp.ret_code, 0);
+        assert_eq!(resp.result.list.len(), 1);
+        assert_eq!(resp.result.list[0].account_im_rate, "0.016328");
+        assert_eq!(resp.result.list[0].account_mm_rate, "0.003000");
+        assert_eq!(resp.result.list[0].total_equity, "10013.00234");
     }
 
     #[test]

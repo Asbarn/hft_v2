@@ -8,6 +8,7 @@ use hft_v2::feed::health::FeedHealthMonitor;
 use hft_v2::feed::private_ws::{connect_private_ws, OrderUpdate};
 use hft_v2::feed::{TradeBuffer, TickerState};
 use hft_v2::risk::kill_switch::KillSwitch;
+use hft_v2::risk::margin_monitor::WalletData;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -86,16 +87,28 @@ async fn main() -> Result<()> {
         }
     });
 
-    // 10. Mode-dependent: private WS and order channel
+    // 10. Mode-dependent: private WS, order channel, and wallet channel
     let order_rx: Option<tokio::sync::mpsc::UnboundedReceiver<OrderUpdate>>;
+    let wallet_rx: Option<tokio::sync::mpsc::UnboundedReceiver<WalletData>>;
+    let has_margin_config = config.risk.margin.is_some();
 
     if is_paper_mode {
         // Paper mode: no private WebSocket, no order channel
         order_rx = None;
+        wallet_rx = None;
     } else {
         // Live mode: spawn private WebSocket task
         let (order_tx, rx) = tokio::sync::mpsc::unbounded_channel::<OrderUpdate>();
         order_rx = Some(rx);
+
+        // Create wallet channel if margin monitoring is configured
+        let (wallet_tx_opt, wrx) = if has_margin_config {
+            let (wtx, wrx) = tokio::sync::mpsc::unbounded_channel::<WalletData>();
+            (Some(wtx), Some(wrx))
+        } else {
+            (None, None)
+        };
+        wallet_rx = wrx;
 
         let private_ws_url = config.exchange.ws_private_url.clone();
         let private_api_key = creds.api_key.clone().unwrap_or_default();
@@ -109,7 +122,7 @@ async fn main() -> Result<()> {
                     &private_api_key,
                     &private_api_secret,
                     private_order_tx.clone(),
-                    None, // wallet_tx: wired in Task 3 via engine
+                    wallet_tx_opt.clone(),
                 )
                 .await
                 {
@@ -142,6 +155,7 @@ async fn main() -> Result<()> {
             strategy_health,
             strategy_kill_switch,
             order_rx,
+            wallet_rx,
             &strategy_creds,
         )
         .await

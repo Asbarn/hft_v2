@@ -3,6 +3,7 @@ use std::fmt;
 use crate::config::settings::{BookConfig, RiskConfig, StrategyConfig};
 use crate::core::types::Price;
 use crate::risk::kill_switch::KillSwitch;
+use crate::risk::margin_monitor::MarginAction;
 use crate::strategy::quote_intent::QuoteIntent;
 
 /// Typed rejection reasons for risk checks, providing context for logging and metrics.
@@ -35,6 +36,10 @@ pub enum RiskRejection {
         deviation_ticks: i64,
         max_ticks: i64,
     },
+    /// Margin IM rate at emergency flatten threshold -- kill switch triggered.
+    MarginEmergency { im_rate: f64 },
+    /// Margin IM rate at cancel-and-unwind threshold -- all quotes rejected.
+    MarginCancelUnwind { im_rate: f64 },
 }
 
 impl fmt::Display for RiskRejection {
@@ -98,6 +103,20 @@ impl fmt::Display for RiskRejection {
                     f,
                     "Fat-finger price deviation: deviation={} ticks, max={} ticks",
                     deviation_ticks, max_ticks
+                )
+            }
+            RiskRejection::MarginEmergency { im_rate } => {
+                write!(
+                    f,
+                    "Margin emergency flatten: IM rate={:.4}",
+                    im_rate
+                )
+            }
+            RiskRejection::MarginCancelUnwind { im_rate } => {
+                write!(
+                    f,
+                    "Margin cancel and unwind: IM rate={:.4}",
+                    im_rate
                 )
             }
         }
@@ -232,6 +251,7 @@ impl PriceVelocityMonitor {
 ///
 /// Enforces all risk requirements in priority order:
 /// 1. Kill switch check (RISK-05, RISK-06)
+/// 1.5. Margin monitoring (RISK-11)
 /// 2. Stale data detection (RISK-08)
 /// 3. Price velocity circuit breaker (RISK-10)
 /// 4. Daily loss limit (RISK-03)
@@ -250,7 +270,7 @@ pub struct RiskManager {
     daily_pnl_ticks: i64,
     /// Maximum daily loss in ticks before kill switch triggers.
     max_daily_loss_ticks: i64,
-    /// Per-strategy maximum absolute position in lots.
+    /// Per-strategy maximum absolute position in lots (can be reduced by margin monitor).
     max_position_lots: i64,
     /// Cross-strategy aggregate maximum absolute position in lots.
     aggregate_max_position_lots: i64,
@@ -260,6 +280,10 @@ pub struct RiskManager {
     max_price_deviation_ticks: i64,
     /// Stale data threshold in seconds (from BookConfig).
     stale_threshold_secs: f64,
+    /// Current margin action tier set by engine from MarginMonitor state.
+    margin_action: MarginAction,
+    /// Current IM rate for rejection context (set alongside margin_action).
+    margin_im_rate: f64,
 }
 
 impl RiskManager {
@@ -288,6 +312,8 @@ impl RiskManager {
             max_order_size_lots: risk_config.max_order_size_lots,
             max_price_deviation_ticks: risk_config.max_price_deviation_ticks,
             stale_threshold_secs: book_config.stale_threshold_secs as f64,
+            margin_action: MarginAction::Normal,
+            margin_im_rate: 0.0,
         }
     }
 
@@ -312,6 +338,27 @@ impl RiskManager {
         // 1. Kill switch (RISK-05, RISK-06)
         if self.kill_switch.is_active() {
             return Err(RiskRejection::KillSwitchActive);
+        }
+
+        // 1.5. Margin monitoring (RISK-11)
+        match self.margin_action {
+            MarginAction::EmergencyFlatten => {
+                self.kill_switch
+                    .trigger("Emergency flatten: IM rate critical");
+                return Err(RiskRejection::MarginEmergency {
+                    im_rate: self.margin_im_rate,
+                });
+            }
+            MarginAction::CancelAndUnwind => {
+                return Err(RiskRejection::MarginCancelUnwind {
+                    im_rate: self.margin_im_rate,
+                });
+            }
+            MarginAction::ReduceLimits => {
+                // Position limits already adjusted via set_effective_max_position()
+                // Don't reject here -- the engine uses reduced limits
+            }
+            MarginAction::Normal => {}
         }
 
         // 2. Stale data detection (RISK-08)
@@ -432,6 +479,17 @@ impl RiskManager {
     /// Get the current accumulated daily P&L in ticks.
     pub fn daily_pnl_ticks(&self) -> i64 {
         self.daily_pnl_ticks
+    }
+
+    /// Set the current margin action tier (called by engine from MarginMonitor state).
+    pub fn set_margin_action(&mut self, action: MarginAction, im_rate: f64) {
+        self.margin_action = action;
+        self.margin_im_rate = im_rate;
+    }
+
+    /// Set the effective max position (used when margin monitor reduces limits).
+    pub fn set_effective_max_position(&mut self, max: i64) {
+        self.max_position_lots = max;
     }
 }
 
@@ -752,5 +810,92 @@ mod tests {
             result,
             Err(RiskRejection::PositionLimitExceeded { .. })
         ));
+    }
+
+    // ---- Margin action integration tests ----
+
+    #[test]
+    fn test_margin_emergency_triggers_kill_switch() {
+        let (mut rm, ks) = make_risk_manager();
+        let intent = normal_intent();
+        let mid = Price::from_ticks(100000);
+
+        rm.set_margin_action(MarginAction::EmergencyFlatten, 0.96);
+
+        let result = rm.check_quote(&intent, mid, 0, false);
+        assert!(
+            matches!(result, Err(RiskRejection::MarginEmergency { .. })),
+            "Expected MarginEmergency, got {:?}",
+            result
+        );
+        assert!(ks.is_active(), "Kill switch should be active after emergency flatten");
+    }
+
+    #[test]
+    fn test_margin_cancel_unwind_rejects() {
+        let (mut rm, ks) = make_risk_manager();
+        let intent = normal_intent();
+        let mid = Price::from_ticks(100000);
+
+        rm.set_margin_action(MarginAction::CancelAndUnwind, 0.87);
+
+        let result = rm.check_quote(&intent, mid, 0, false);
+        assert!(
+            matches!(result, Err(RiskRejection::MarginCancelUnwind { .. })),
+            "Expected MarginCancelUnwind, got {:?}",
+            result
+        );
+        // Kill switch should NOT be active (only emergency triggers it)
+        assert!(!ks.is_active(), "Kill switch should NOT be active for cancel/unwind");
+    }
+
+    #[test]
+    fn test_margin_reduce_limits_passes_but_limits_reduced() {
+        let (mut rm, _ks) = make_risk_manager();
+        let intent = normal_intent();
+        let mid = Price::from_ticks(100000);
+
+        // ReduceLimits doesn't reject -- it just reduces position limits
+        rm.set_margin_action(MarginAction::ReduceLimits, 0.72);
+        rm.set_effective_max_position(5); // halved from 10
+
+        // Should still pass at position 0
+        let result = rm.check_quote(&intent, mid, 0, false);
+        assert!(result.is_ok(), "ReduceLimits should pass at position 0: {:?}", result);
+
+        // But now position 5 (effective limit) should reject
+        let result = rm.check_quote(&intent, mid, 5, false);
+        assert!(
+            matches!(result, Err(RiskRejection::PositionLimitExceeded { .. })),
+            "Should reject at effective max 5: {:?}",
+            result
+        );
+    }
+
+    #[test]
+    fn test_margin_normal_does_not_reject() {
+        let (mut rm, _ks) = make_risk_manager();
+        let intent = normal_intent();
+        let mid = Price::from_ticks(100000);
+
+        rm.set_margin_action(MarginAction::Normal, 0.5);
+
+        let result = rm.check_quote(&intent, mid, 0, false);
+        assert!(result.is_ok(), "Normal margin should pass: {:?}", result);
+    }
+
+    #[test]
+    fn test_margin_rejection_display() {
+        let rejection = RiskRejection::MarginEmergency { im_rate: 0.9612 };
+        assert_eq!(
+            format!("{}", rejection),
+            "Margin emergency flatten: IM rate=0.9612"
+        );
+
+        let rejection = RiskRejection::MarginCancelUnwind { im_rate: 0.8700 };
+        assert_eq!(
+            format!("{}", rejection),
+            "Margin cancel and unwind: IM rate=0.8700"
+        );
     }
 }
