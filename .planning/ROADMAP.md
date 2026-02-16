@@ -123,7 +123,7 @@ Plans:
 Plans:
 - [ ] 06-01-PLAN.md -- SPSC ring buffer integration, HotPathEvent/QuoteCommand types, std::thread strategy loop, feed-to-SPSC push (Wave 1)
 - [ ] 06-02-PLAN.md -- CPU pinning via core_affinity, HDR histogram latency instrumentation, zero-allocation verification test (Wave 2, depends on 06-01)
-- [ ] 06-03-PLAN.md -- State persistence with bincode, crash recovery, Bybit DCP, enhanced graceful shutdown (Wave 3, depends on 06-01 + 06-02)
+- [ ] 06-03-PLAN.md -- State persistence with bincode, crash recovery, Bybit DCP, enhanced graceful shutdown (Wave 2, depends on 06-01)
 
 ## Progress
 
