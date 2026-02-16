@@ -87,6 +87,15 @@ impl KillSwitch {
     pub fn cancel_token(&self) -> CancellationToken {
         self.cancel_token.clone()
     }
+
+    /// Get a shared reference to the underlying AtomicBool flag.
+    ///
+    /// Used by the strategy std::thread to check the kill switch without
+    /// requiring the full KillSwitch struct (which carries CancellationToken
+    /// and Mutex that are unnecessary for the hot path).
+    pub fn active_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.active)
+    }
 }
 
 #[cfg(test)]

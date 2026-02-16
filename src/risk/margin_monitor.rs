@@ -93,6 +93,19 @@ impl MarginMonitor {
             .as_millis() as u64;
     }
 
+    /// Update margin rates from raw f64 values (from HotPathEvent on strategy thread).
+    ///
+    /// Used when the strategy thread receives WalletUpdate events through the SPSC
+    /// ring buffer. The values are already parsed to f64 by the I/O thread.
+    pub fn update_rates(&mut self, im_rate: f64, mm_rate: f64) {
+        self.account_im_rate = im_rate;
+        self.account_mm_rate = mm_rate;
+        self.last_update_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+    }
+
     /// Seed margin state from REST API response on startup.
     ///
     /// Used because the wallet WS topic only sends deltas after subscribe --
