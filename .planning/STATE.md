@@ -5,23 +5,23 @@
 See: .planning/PROJECT.md (updated 2026-02-15)
 
 **Core value:** The shared signal infrastructure computed once per tick and consumed by all strategies must be correct, fast, and zero-allocation -- everything else builds on this foundation
-**Current focus:** Phase 3 complete -- Fixed-spread market maker running end-to-end on Bybit Demo Trading
+**Current focus:** Phase 4 in progress -- Signal infrastructure and paper trading engine
 
 ## Current Position
 
-Phase: 3 of 6 (Minimum Viable Market Maker - COMPLETE)
-Plan: 3 of 3 in current phase (complete)
-Status: Phase complete
-Last activity: 2026-02-16 -- Plan 03-03 complete: Integration wiring, QuoteManager, private WS, event loop, SIGINT kill switch
+Phase: 4 of 6 (Paper Trading and Signals)
+Plan: 1 of 3 in current phase (complete)
+Status: In progress
+Last activity: 2026-02-16 -- Plan 04-01 complete: Signal engine (OFI, EWMA vol, imbalance, funding, BookSignals)
 
-Progress: [███████░░░] 62%
+Progress: [████████░░] 69%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 10
-- Average duration: 7.8 min
-- Total execution time: 1.3 hours
+- Total plans completed: 11
+- Average duration: 8.0 min
+- Total execution time: 1.5 hours
 
 **By Phase:**
 
@@ -30,10 +30,11 @@ Progress: [███████░░░] 62%
 | 01-foundation | 3/3 | 13 min | 4.3 min |
 | 02-order-book | 4/4 | 40 min | 10.0 min |
 | 03-market-maker | 3/3 | 26 min | 8.7 min |
+| 04-signals | 1/3 | 10 min | 10.0 min |
 
 **Recent Trend:**
-- Last 5 plans: 02-04 (7 min), 03-01 (5 min), 03-02 (4 min), 03-03 (17 min)
-- Trend: Integration plans take longer (more cross-cutting changes); core logic plans remain fast
+- Last 5 plans: 03-01 (5 min), 03-02 (4 min), 03-03 (17 min), 04-01 (10 min)
+- Trend: Signal infrastructure plan on par with typical module plans; TDD approach efficient
 
 *Updated after each plan completion*
 
@@ -92,6 +93,10 @@ Recent decisions affecting current work:
 - [03-03]: Private WS auth uses 'GET/realtime{expires}' signature format (different from REST)
 - [03-03]: Amend-first with cancel-recreate fallback for order reconciliation robustness
 - [03-03]: SIGINT handler triggers kill switch with 2-second grace period for cancel_all and log flush
+- [04-01]: OFI sign convention: bid improvement = positive delta_bid, OFI = delta_bid - delta_ask
+- [04-01]: EWMA warmup count = ceil(1/(1-lambda)): lambda=0.86 needs 8 returns, lambda=0.94 needs 17
+- [04-01]: Log-OFI uses ln(1+qty) to dampen extreme order sizes while preserving sign
+- [04-01]: BookSignals all_warm = false until both EWMA estimators (fast + slow) report is_warm()
 
 ### Pending Todos
 
@@ -106,5 +111,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-16
-Stopped at: Completed 03-03-PLAN.md (Integration: QuoteManager, private WS, event loop, SIGINT kill switch). Phase 3 COMPLETE. Next: Phase 4 (Signal Infrastructure)
+Stopped at: Completed 04-01-PLAN.md (Signal infrastructure: OFI, EWMA vol, book imbalance, funding, BookSignals). Next: 04-02 (Paper Trading Engine)
 Resume file: None
