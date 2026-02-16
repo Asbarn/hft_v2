@@ -18,6 +18,8 @@ pub struct Config {
     pub paper: PaperConfig,
     #[serde(default)]
     pub performance: PerformanceConfig,
+    #[serde(default)]
+    pub persistence: PersistenceConfig,
 }
 
 /// Strategy configuration for the quoting engine.
@@ -172,6 +174,34 @@ impl Default for PerformanceConfig {
     }
 }
 
+/// State persistence configuration (Phase 6: crash recovery).
+#[derive(Debug, Clone, Deserialize)]
+pub struct PersistenceConfig {
+    /// Directory to store state files.
+    #[serde(default = "default_state_dir")]
+    pub state_dir: String,
+    /// How often to persist state as a heartbeat (seconds). 0 = disable periodic saves.
+    #[serde(default = "default_heartbeat_secs")]
+    pub heartbeat_secs: u64,
+}
+
+fn default_state_dir() -> String {
+    "state".to_string()
+}
+
+fn default_heartbeat_secs() -> u64 {
+    30
+}
+
+impl Default for PersistenceConfig {
+    fn default() -> Self {
+        Self {
+            state_dir: default_state_dir(),
+            heartbeat_secs: default_heartbeat_secs(),
+        }
+    }
+}
+
 /// Exchange connection settings.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ExchangeConfig {
@@ -179,6 +209,13 @@ pub struct ExchangeConfig {
     pub rest_url: String,
     pub ws_private_url: String,
     pub recv_window_ms: u64,
+    /// DCP (Disconnect Cancel All) window in seconds [3-300]. 0 = disabled.
+    #[serde(default = "default_dcp_window_secs")]
+    pub dcp_window_secs: u64,
+}
+
+fn default_dcp_window_secs() -> u64 {
+    10
 }
 
 /// Trading symbol parameters.

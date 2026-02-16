@@ -9,6 +9,8 @@ rest_url = "https://api-demo.bybit.com"
 ws_private_url = "wss://stream-demo.bybit.com/v5/private"
 # Validity window for authenticated requests (ms)
 recv_window_ms = 5000
+# DCP (Disconnect Cancel All) window in seconds (0 = disabled, 3-300 for live mode)
+dcp_window_secs = 10
 
 [symbol]
 name = "BTCUSDT"
@@ -106,6 +108,12 @@ ewma_slow_lambda = 0.94
 # strategy_core_id = -1
 # SPSC ring buffer capacity (must be power of 2, >= 64)
 # spsc_capacity = 1024
+
+[persistence]
+# Directory to store engine state files (for crash recovery)
+state_dir = "state"
+# Heartbeat persistence interval (seconds, 0 = disable periodic saves)
+heartbeat_secs = 30
 
 [paper]
 # Trading mode: "paper" for simulation, "live" for real orders

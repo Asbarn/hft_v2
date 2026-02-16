@@ -158,6 +158,7 @@ async fn main() -> Result<()> {
     let strategy_kill_active = kill_switch.active_flag();
     let strategy_config = config.clone();
     let strategy_epoch = epoch;
+    let initial_state = hft_v2::engine::state::PersistedState::new(&config.symbol.name);
     let strategy_handle = std::thread::Builder::new()
         .name("strategy-hot".to_string())
         .spawn(move || {
@@ -168,6 +169,7 @@ async fn main() -> Result<()> {
                 strategy_kill_active,
                 strategy_config,
                 strategy_epoch,
+                initial_state,
             );
         })
         .expect("failed to spawn strategy thread");

@@ -128,6 +128,8 @@ use crate::book::book::ArrayOrderBook;
 use crate::book::metrics::BookMetrics;
 use crate::config::settings::Config;
 use crate::core::types::{Price, Quantity, Side};
+use crate::engine::latency::LatencyHistograms;
+use crate::engine::state::{PersistedState, StateGuard};
 use crate::paper::trade_log::{TradeLogEntry, TradeLogger};
 use crate::paper::PaperExecutionEngine;
 use crate::risk::kill_switch::KillSwitch;
@@ -154,8 +156,29 @@ pub fn strategy_hot_loop(
     kill_switch_active: Arc<AtomicBool>,
     config: Config,
     epoch: std::time::Instant,
+    initial_state: PersistedState,
 ) {
     tracing::info!("Strategy hot loop started on dedicated thread");
+
+    // CPU core pinning (Phase 6 Plan 2)
+    if config.performance.strategy_core_id >= 0 {
+        let core_id = core_affinity::CoreId {
+            id: config.performance.strategy_core_id as usize,
+        };
+        if core_affinity::set_for_current(core_id) {
+            tracing::info!(
+                core_id = config.performance.strategy_core_id,
+                "Strategy thread pinned to core"
+            );
+        } else {
+            tracing::warn!(
+                core_id = config.performance.strategy_core_id,
+                "Failed to pin strategy thread to core"
+            );
+        }
+    } else {
+        tracing::info!("Strategy thread CPU pinning disabled (strategy_core_id = -1)");
+    }
 
     let is_paper_mode = config.paper.mode == "paper";
     let tick_size = config.symbol.tick_size;
@@ -226,6 +249,29 @@ pub fn strategy_hot_loop(
         );
     }
 
+    // State persistence: initialize from recovered state
+    // Wrap in StateGuard for panic safety -- Drop impl saves state during stack unwinding
+    let state_dir = config.persistence.state_dir.clone();
+    let heartbeat_secs = config.persistence.heartbeat_secs;
+    let mut guard = StateGuard {
+        state: initial_state,
+        dir: state_dir.clone(),
+    };
+    let mut last_state_save = std::time::Instant::now();
+
+    // Alias for convenience (guard.state is the canonical PersistedState)
+    #[allow(unused_macros)]
+    macro_rules! persisted_state {
+        () => { guard.state }
+    }
+
+    tracing::info!(
+        position = guard.state.position_lots,
+        pnl = guard.state.realized_pnl_ticks,
+        fills = guard.state.fill_count,
+        "[hot] Initial state loaded (position/pnl from recovery)"
+    );
+
     // Tracking state
     let mut last_mid_price: Option<Price> = None;
     let mut last_spread_ticks: i64 = 0;
@@ -237,11 +283,17 @@ pub fn strategy_hot_loop(
     // Position tracking (owned by this thread)
     // In paper mode, position comes from PaperExecutionEngine.
     // In live mode, position comes from fill events (FillUpdate).
-    let mut live_position: i64 = 0;
+    // Initialize from persisted state for continuity across restarts.
+    let mut live_position: i64 = guard.state.position_lots;
 
     // Stats timing
     let mut last_stats_time = std::time::Instant::now();
     let stats_interval_secs = config.observability.stats_interval_secs;
+
+    // HDR histogram latency tracking (Phase 6 Plan 2)
+    let mut histograms = LatencyHistograms::new();
+    let mut last_latency_report = std::time::Instant::now();
+    let mut latency_report_counter: u64 = 0;
 
     // Event counter for periodic Instant::now() checks
     let mut event_counter: u64 = 0;
@@ -278,6 +330,11 @@ pub fn strategy_hot_loop(
                         Side::Sell => -(fb_event.fill_qty_lots as i64),
                     };
                     live_position += signed_qty;
+                    // Persist state on fill
+                    guard.state.update_on_fill(side, fb_event.fill_qty_lots, 0);
+                    if let Err(e) = guard.state.save(&state_dir) {
+                        tracing::error!(error = %e, "[hot] Failed to persist state on fill");
+                    }
                     tracing::info!(
                         side = ?side,
                         qty_lots = fb_event.fill_qty_lots,
@@ -345,12 +402,23 @@ pub fn strategy_hot_loop(
                     Side::Sell => -(event.fill_qty_lots as i64),
                 };
                 live_position += signed_qty;
+                // Persist state on fill
+                guard.state.update_on_fill(side, event.fill_qty_lots, 0);
+                if let Err(e) = guard.state.save(&state_dir) {
+                    tracing::error!(error = %e, "[hot] Failed to persist state on fill (feed path)");
+                }
             }
 
             HotPathEventType::BookUpdate => {
                 if !event.book_initialized {
                     continue; // Book not ready yet
                 }
+
+                // Timestamp: start of processing (after SPSC pop)
+                let pop_time = std::time::Instant::now();
+                let now_ns = pop_time.duration_since(epoch).as_nanos() as u64;
+                let event_age_ns = now_ns.saturating_sub(event.timestamp_ns);
+                histograms.record_io_to_strategy(event_age_ns.max(1));
 
                 // a. Update signal engine from pre-extracted data
                 let signals = signal_engine.update_from_data(
@@ -364,6 +432,12 @@ pub fn strategy_hot_loop(
                     event.imbalance_10,
                     current_funding_rate,
                     current_next_funding_time,
+                );
+
+                // Timestamp: signal computation done
+                let signal_done = std::time::Instant::now();
+                histograms.record_signal_compute(
+                    signal_done.duration_since(pop_time).as_nanos() as u64,
                 );
 
                 // b. Warmup gate
@@ -426,13 +500,30 @@ pub fn strategy_hot_loop(
                 let intent = strategy.on_tick(&metrics, &signals, position, &config.strategy);
                 last_intent = Some(intent.clone());
 
+                // Timestamp: strategy computation done
+                let strategy_done = std::time::Instant::now();
+                histograms.record_strategy_compute(
+                    strategy_done.duration_since(signal_done).as_nanos() as u64,
+                );
+
                 // h. Risk gate
-                if let Err(rejection) = risk_manager.check_quote(
+                let risk_result = risk_manager.check_quote(
                     &intent,
                     metrics.mid_price,
                     position,
                     false, // feed_stale -- TODO: could track staleness via event timing
-                ) {
+                );
+
+                // Timestamp: risk check done
+                let risk_done = std::time::Instant::now();
+                histograms.record_risk_check(
+                    risk_done.duration_since(strategy_done).as_nanos() as u64,
+                );
+                histograms.record_tick_to_order(
+                    risk_done.duration_since(pop_time).as_nanos() as u64,
+                );
+
+                if let Err(rejection) = risk_result {
                     tracing::warn!(
                         rejection = %rejection,
                         "[hot] Risk gate rejected quote"
@@ -571,7 +662,40 @@ pub fn strategy_hot_loop(
                     kill_switch_active.load(Ordering::Relaxed),
                 );
             }
+
+            // Periodic heartbeat state save
+            if heartbeat_secs > 0
+                && now.duration_since(last_state_save).as_secs() >= heartbeat_secs
+            {
+                if let Err(e) = guard.state.save(&state_dir) {
+                    tracing::error!(error = %e, "[hot] Failed heartbeat state save");
+                }
+                last_state_save = now;
+            }
         }
+
+        // Periodic latency reporting (every ~100 events, check if 5 seconds elapsed)
+        latency_report_counter += 1;
+        if latency_report_counter >= 100 {
+            latency_report_counter = 0;
+            if last_latency_report.elapsed().as_secs() >= 5 {
+                histograms.report();
+                histograms.reset();
+                last_latency_report = std::time::Instant::now();
+            }
+        }
+    }
+
+    // Final state save on clean exit (guard.drop() will also save, idempotent)
+    if let Err(e) = guard.state.save(&state_dir) {
+        tracing::error!(error = %e, "[hot] Failed to save state on shutdown");
+    } else {
+        tracing::info!(
+            position = guard.state.position_lots,
+            pnl = guard.state.realized_pnl_ticks,
+            fills = guard.state.fill_count,
+            "[hot] State persisted on shutdown"
+        );
     }
 
     // Flush trade logger on shutdown

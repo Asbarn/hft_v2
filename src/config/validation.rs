@@ -284,6 +284,20 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
         config.signals.ewma_slow_lambda
     );
 
+    // Persistence validation
+    ensure!(
+        !config.persistence.state_dir.is_empty(),
+        "persistence.state_dir must not be empty"
+    );
+
+    // Exchange DCP validation
+    ensure!(
+        config.exchange.dcp_window_secs == 0
+            || (config.exchange.dcp_window_secs >= 3 && config.exchange.dcp_window_secs <= 300),
+        "exchange.dcp_window_secs must be 0 (disabled) or in [3, 300], got {}",
+        config.exchange.dcp_window_secs
+    );
+
     // Performance validation
     ensure!(
         config.performance.strategy_core_id >= -1,
@@ -330,8 +344,8 @@ mod tests {
     use super::*;
     use crate::config::settings::{
         AsConfig, BookConfig, ExchangeConfig, ExecutionConfig, FeedConfig, LoggingConfig,
-        ObservabilityConfig, PaperConfig, PerformanceConfig, RiskConfig, SignalsConfig,
-        StrategyConfig, SymbolConfig,
+        ObservabilityConfig, PaperConfig, PerformanceConfig, PersistenceConfig, RiskConfig,
+        SignalsConfig, StrategyConfig, SymbolConfig,
     };
 
     fn valid_config() -> Config {
@@ -341,6 +355,7 @@ mod tests {
                 rest_url: "https://api-demo.bybit.com".to_string(),
                 ws_private_url: "wss://stream-demo.bybit.com/v5/private".to_string(),
                 recv_window_ms: 5000,
+                dcp_window_secs: 10,
             },
             symbol: SymbolConfig {
                 name: "BTCUSDT".to_string(),
@@ -400,6 +415,7 @@ mod tests {
                 trade_log_dir: "./data".to_string(),
             },
             performance: PerformanceConfig::default(),
+            persistence: PersistenceConfig::default(),
         }
     }
 

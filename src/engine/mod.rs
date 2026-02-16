@@ -1,5 +1,8 @@
 pub mod quote_manager;
 pub mod hot_path;
+pub mod latency;
+pub mod state;
+pub mod recovery;
 
 pub use quote_manager::QuoteManager;
 

@@ -43,6 +43,21 @@ hex = "0.4"
 # Lock-free SPSC ring buffer (Phase 6: hot-path thread separation)
 rtrb = "0.3"
 
+# Binary serialization for state persistence (Phase 6: crash recovery)
+bincode = { version = "2.0", features = ["derive"] }
+
+# CPU core pinning (Phase 6: strategy thread affinity)
+core_affinity = "0.8"
+
+# HDR histograms for nanosecond latency tracking (Phase 6: performance instrumentation)
+hdrhistogram = "7.5"
+
+# Counting allocator for zero-allocation verification (Phase 6: optional, test-only)
+alloc_counter = { version = "0.0.4", optional = true }
+
+[features]
+count-alloc = ["alloc_counter"]
+
 [profile.release]
 opt-level = 3
 lto = "fat"
