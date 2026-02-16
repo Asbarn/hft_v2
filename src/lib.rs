@@ -1,3 +1,10 @@
+#[cfg(feature = "count-alloc")]
+use alloc_counter::AllocCounterSystem;
+
+#[cfg(feature = "count-alloc")]
+#[global_allocator]
+static A: AllocCounterSystem = AllocCounterSystem;
+
 pub mod core;
 pub mod config;
 pub mod logging;
