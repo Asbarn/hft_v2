@@ -56,6 +56,16 @@ impl SignalEngine {
         }
     }
 
+    /// Whether the fast EWMA volatility estimator has warmed up.
+    pub fn is_vol_fast_warm(&self) -> bool {
+        self.vol_fast.is_warm()
+    }
+
+    /// Whether the slow EWMA volatility estimator has warmed up.
+    pub fn is_vol_slow_warm(&self) -> bool {
+        self.vol_slow.is_warm()
+    }
+
     /// Update all estimators and produce a BookSignals snapshot.
     ///
     /// Returns None if the book is not initialized or has no BBO.
@@ -103,6 +113,55 @@ impl SignalEngine {
             next_funding_time: self.funding.next_funding_time(),
             all_warm,
         })
+    }
+
+    /// Update all estimators from pre-extracted data, avoiding the need to hold locks
+    /// on shared book/ticker_state during signal computation.
+    ///
+    /// This is the preferred entry point for the strategy loop where the book and
+    /// ticker_state are behind Arc<Mutex<>>. The caller extracts the needed data
+    /// under minimal lock scopes and passes the values here.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_from_data(
+        &mut self,
+        microprice: f64,
+        mid_ticks: i64,
+        bid_price_ticks: i64,
+        bid_qty: u64,
+        ask_price_ticks: i64,
+        ask_qty: u64,
+        imbalance_5: f64,
+        imbalance_10: f64,
+        funding_rate: Option<f64>,
+        next_funding_time: Option<u64>,
+    ) -> BookSignals {
+        // Update OFI estimator
+        let (raw_ofi, log_ofi) = self
+            .ofi
+            .update(bid_price_ticks, bid_qty, ask_price_ticks, ask_qty)
+            .unwrap_or((0.0, 0.0));
+
+        // Update EWMA volatility estimators with mid-price in ticks
+        self.vol_fast.update(mid_ticks);
+        self.vol_slow.update(mid_ticks);
+
+        // Update funding rate monitor directly
+        self.funding.set(funding_rate, next_funding_time);
+
+        let all_warm = self.vol_fast.is_warm() && self.vol_slow.is_warm();
+
+        BookSignals {
+            microprice,
+            raw_ofi,
+            log_ofi,
+            vol_fast: self.vol_fast.volatility(),
+            vol_slow: self.vol_slow.volatility(),
+            imbalance_5,
+            imbalance_10,
+            funding_rate: self.funding.funding_rate(),
+            next_funding_time: self.funding.next_funding_time(),
+            all_warm,
+        }
     }
 }
 

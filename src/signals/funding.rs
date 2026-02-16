@@ -32,6 +32,13 @@ impl FundingRateMonitor {
             .and_then(|s| s.parse::<u64>().ok());
     }
 
+    /// Set funding data directly from pre-extracted values.
+    /// Used by `SignalEngine::update_from_data` to avoid holding locks during computation.
+    pub fn set(&mut self, funding_rate: Option<f64>, next_funding_time: Option<u64>) {
+        self.last_funding_rate = funding_rate;
+        self.last_next_funding_time = next_funding_time;
+    }
+
     /// Get the last observed funding rate.
     pub fn funding_rate(&self) -> Option<f64> {
         self.last_funding_rate

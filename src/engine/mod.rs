@@ -2,6 +2,7 @@ pub mod quote_manager;
 
 pub use quote_manager::QuoteManager;
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
@@ -17,59 +18,52 @@ use crate::execution::reconciliation::Reconciler;
 use crate::execution::rest_client::BybitRestClient;
 use crate::feed::health::FeedHealthMonitor;
 use crate::feed::private_ws::OrderUpdate;
+use crate::feed::trade_buffer::{Trade, TradeBuffer};
+use crate::feed::ticker_state::TickerState;
+use crate::paper::PaperExecutionEngine;
+use crate::paper::trade_log::{TradeLogEntry, TradeLogger};
 use crate::risk::kill_switch::KillSwitch;
 use crate::risk::pre_trade::RiskManager;
+use crate::signals::book_imbalance::compute_imbalance_n;
+use crate::signals::{BookSignals, SignalEngine};
 use crate::strategy::{FixedSpreadState, Strategy};
 
 /// Run the main strategy event loop.
 ///
-/// Wires together: feed (shared book) -> strategy -> risk gate -> quote manager -> execution.
-/// Also handles private WebSocket order updates (fills, cancellations) and periodic stats output.
+/// Wires together: feed (shared book) -> signals -> strategy -> risk gate -> execution.
+/// Supports both paper and live modes:
+/// - Paper mode: uses PaperExecutionEngine for fill simulation, no exchange API calls
+/// - Live mode: uses QuoteManager + ExecutionEngine for real order management
 ///
 /// This function runs until the kill switch fires (from any source: SIGINT, stale data,
 /// daily loss, price velocity) or an unrecoverable error occurs.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_strategy_loop(
     config: &Config,
     book: Arc<Mutex<ArrayOrderBook>>,
+    trade_buffer: Arc<Mutex<TradeBuffer>>,
+    ticker_state: Arc<Mutex<TickerState>>,
     health_monitor: Arc<Mutex<FeedHealthMonitor>>,
     kill_switch: KillSwitch,
-    mut order_rx: tokio::sync::mpsc::UnboundedReceiver<OrderUpdate>,
+    mut order_rx: Option<tokio::sync::mpsc::UnboundedReceiver<OrderUpdate>>,
     creds: &Credentials,
 ) -> Result<()> {
+    let is_paper_mode = config.paper.mode == "paper";
+
     let api_key = creds.api_key.as_deref().unwrap_or("");
     let api_secret = creds.api_secret.as_deref().unwrap_or("");
-
-    // 1. Initialize components
-    let rest_client = BybitRestClient::new(
-        config.exchange.rest_url.clone(),
-        api_key.to_string(),
-        api_secret.to_string(),
-        config.exchange.recv_window_ms,
-    );
 
     let symbol = config.symbol.name.clone();
     let tick_size = config.symbol.tick_size;
     let lot_size = config.symbol.lot_size;
 
-    let mut execution_engine = ExecutionEngine::new(
-        BybitRestClient::new(
-            config.exchange.rest_url.clone(),
-            api_key.to_string(),
-            api_secret.to_string(),
-            config.exchange.recv_window_ms,
-        ),
-        symbol.clone(),
-        tick_size,
-        lot_size,
-        config.execution.create_rate_limit,
-        config.execution.amend_rate_limit,
-        config.execution.cancel_rate_limit,
-    );
+    // Initialize signal engine
+    let mut signal_engine = SignalEngine::new(&config.signals);
 
-    let mut quote_manager = QuoteManager::new(symbol.clone(), tick_size, lot_size);
-
+    // Initialize strategy
     let mut strategy = Strategy::FixedSpread(FixedSpreadState::new());
 
+    // Initialize risk manager
     let mut risk_manager = RiskManager::new(
         &config.risk,
         &config.strategy,
@@ -77,141 +71,351 @@ pub async fn run_strategy_loop(
         kill_switch.clone_ref(),
     );
 
-    let mut reconciler = Reconciler::new(config.execution.reconciliation_interval_secs);
+    // Mode-specific initialization
+    let mut paper_engine: Option<PaperExecutionEngine> = None;
+    let mut trade_logger: Option<TradeLogger> = None;
+    let mut rest_client: Option<BybitRestClient> = None;
+    let mut execution_engine: Option<ExecutionEngine> = None;
+    let mut quote_manager: Option<QuoteManager> = None;
+    let mut reconciler: Option<Reconciler> = None;
 
-    // Query initial position from exchange
-    match rest_client.get_positions(&symbol).await {
-        Ok(positions) => {
-            let initial_pos = parse_exchange_position(&positions, &symbol);
-            reconciler.reset_position(initial_pos);
-            tracing::info!(
-                position = initial_pos,
-                symbol = %symbol,
-                "Initial position loaded from exchange"
-            );
+    if is_paper_mode {
+        // Paper mode: create paper execution engine and trade logger
+        paper_engine = Some(PaperExecutionEngine::new(
+            config.paper.fill_probability,
+            config.paper.latency_ms,
+        ));
+
+        let date_str = chrono_date_string();
+        let log_path = format!("{}/paper_trades_{}.jsonl", config.paper.trade_log_dir, date_str);
+        match TradeLogger::new(Path::new(&log_path)) {
+            Ok(logger) => {
+                tracing::info!(path = %log_path, "Paper trade logger initialized");
+                trade_logger = Some(logger);
+            }
+            Err(e) => {
+                tracing::error!(error = %e, path = %log_path, "Failed to create paper trade logger");
+            }
         }
-        Err(e) => {
-            tracing::warn!(
-                error = %e,
-                "Failed to query initial position, starting at 0"
-            );
+
+        tracing::info!(
+            fill_probability = config.paper.fill_probability,
+            latency_ms = config.paper.latency_ms,
+            "Paper execution engine initialized"
+        );
+    } else {
+        // Live mode: create execution components
+        let rc = BybitRestClient::new(
+            config.exchange.rest_url.clone(),
+            api_key.to_string(),
+            api_secret.to_string(),
+            config.exchange.recv_window_ms,
+        );
+
+        execution_engine = Some(ExecutionEngine::new(
+            BybitRestClient::new(
+                config.exchange.rest_url.clone(),
+                api_key.to_string(),
+                api_secret.to_string(),
+                config.exchange.recv_window_ms,
+            ),
+            symbol.clone(),
+            tick_size,
+            lot_size,
+            config.execution.create_rate_limit,
+            config.execution.amend_rate_limit,
+            config.execution.cancel_rate_limit,
+        ));
+
+        quote_manager = Some(QuoteManager::new(symbol.clone(), tick_size, lot_size));
+
+        let mut recon = Reconciler::new(config.execution.reconciliation_interval_secs);
+
+        // Query initial position from exchange
+        match rc.get_positions(&symbol).await {
+            Ok(positions) => {
+                let initial_pos = parse_exchange_position(&positions, &symbol);
+                recon.reset_position(initial_pos);
+                tracing::info!(
+                    position = initial_pos,
+                    symbol = %symbol,
+                    "Initial position loaded from exchange"
+                );
+            }
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    "Failed to query initial position, starting at 0"
+                );
+            }
         }
+
+        reconciler = Some(recon);
+        rest_client = Some(rc);
     }
 
-    // 2. Set up intervals
+    // Set up intervals
     let mut tick_interval = interval(Duration::from_millis(config.strategy.tick_interval_ms));
     let mut stats_interval = interval(Duration::from_secs(config.observability.stats_interval_secs));
 
-    // Track last metrics for stats display
+    // Track state for stats display
     let mut last_mid_price: Option<Price> = None;
     let mut last_spread_ticks: i64 = 0;
+    let mut last_signals: Option<BookSignals> = None;
+    let mut last_trade_check_ms: u64 = 0;
+    let mut last_warmup_log = std::time::Instant::now();
 
+    // Create a dummy receiver for paper mode (never yields)
+    let (_, mut dummy_rx) = tokio::sync::mpsc::unbounded_channel::<OrderUpdate>();
+
+    let mode_str = if is_paper_mode { "PAPER" } else { "LIVE" };
     tracing::info!(
         symbol = %symbol,
+        mode = mode_str,
         tick_interval_ms = config.strategy.tick_interval_ms,
         stats_interval_secs = config.observability.stats_interval_secs,
         "Strategy loop started"
     );
 
-    // 3. Main select! loop
+    // Main select! loop
     let cancel_token = kill_switch.cancel_token();
     loop {
+        // Choose which order_rx to use based on mode
+        let rx = if let Some(ref mut real_rx) = order_rx {
+            real_rx
+        } else {
+            &mut dummy_rx
+        };
+
         tokio::select! {
             _ = cancel_token.cancelled() => {
                 // Emergency shutdown path
-                tracing::info!("Kill switch cancellation received, cancelling all orders");
-                if let Err(e) = rest_client.cancel_all_orders(&symbol).await {
-                    tracing::error!(error = %e, "Failed to cancel all orders during shutdown");
-                }
+                tracing::info!("Kill switch cancellation received");
+                if !is_paper_mode
+                    && let Some(ref rc) = rest_client {
+                        tracing::info!("Cancelling all orders");
+                        if let Err(e) = rc.cancel_all_orders(&symbol).await {
+                            tracing::error!(error = %e, "Failed to cancel all orders during shutdown");
+                        }
+                    }
                 break;
             }
 
             _ = tick_interval.tick() => {
                 // Strategy tick
-                // a. Lock book, compute BookMetrics
-                let metrics = {
+
+                // a. Lock book, compute BookMetrics and extract data for signals
+                let (metrics, bid_price_ticks, bid_qty, ask_price_ticks, ask_qty, imb5, imb10) = {
                     let book_guard = book.lock().unwrap();
                     if !book_guard.is_initialized() {
                         continue; // Book not ready yet, skip tick
                     }
-                    match BookMetrics::compute(&book_guard) {
+                    let m = match BookMetrics::compute(&book_guard) {
                         Some(m) => m,
                         None => continue, // No BBO, skip tick
+                    };
+                    let bb = match book_guard.best_bid() {
+                        Some(p) => p.as_ticks(),
+                        None => continue,
+                    };
+                    let ba = match book_guard.best_ask() {
+                        Some(p) => p.as_ticks(),
+                        None => continue,
+                    };
+                    let bq = book_guard.best_bid_qty().as_raw();
+                    let aq = book_guard.best_ask_qty().as_raw();
+                    let i5 = compute_imbalance_n(&book_guard, 5);
+                    let i10 = compute_imbalance_n(&book_guard, 10);
+                    (m, bb, bq, ba, aq, i5, i10)
+                };
+
+                // b. Lock ticker_state briefly, read funding data
+                let (funding_rate, next_funding_time) = {
+                    let ts = ticker_state.lock().unwrap();
+                    (
+                        ts.funding_rate_f64(),
+                        ts.next_funding_time.as_ref().and_then(|s| s.parse::<u64>().ok()),
+                    )
+                };
+
+                // c. Update signal engine (no locks held during computation)
+                let mid_ticks = (bid_price_ticks + ask_price_ticks) / 2;
+                let signals = signal_engine.update_from_data(
+                    metrics.microprice,
+                    mid_ticks,
+                    bid_price_ticks,
+                    bid_qty,
+                    ask_price_ticks,
+                    ask_qty,
+                    imb5,
+                    imb10,
+                    funding_rate,
+                    next_funding_time,
+                );
+
+                // d. Warmup gate: skip strategy tick if signals not warm
+                if !signals.all_warm {
+                    if last_warmup_log.elapsed().as_secs() >= 5 {
+                        tracing::info!(
+                            vol_fast_warm = signal_engine.is_vol_fast_warm(),
+                            vol_slow_warm = signal_engine.is_vol_slow_warm(),
+                            "Warming up signal estimators -- skipping strategy tick"
+                        );
+                        last_warmup_log = std::time::Instant::now();
                     }
-                };
-
-                // b. Check feed health
-                let feed_stale = {
-                    health_monitor.lock().unwrap().check_stale()
-                };
-
-                // c. Check if strategy should refresh (MM-08)
-                if !strategy.should_refresh(metrics.mid_price) {
+                    last_signals = Some(signals);
+                    last_mid_price = Some(metrics.mid_price);
+                    last_spread_ticks = metrics.spread_ticks;
                     continue;
                 }
 
-                // d. Call strategy.on_tick -> QuoteIntent
-                let position = reconciler.position();
+                // e. Check feed health
+                let _feed_stale = {
+                    health_monitor.lock().unwrap().check_stale()
+                };
+
+                // f. Check if strategy should refresh (MM-08)
+                if !strategy.should_refresh(metrics.mid_price) {
+                    last_signals = Some(signals);
+                    last_mid_price = Some(metrics.mid_price);
+                    last_spread_ticks = metrics.spread_ticks;
+                    continue;
+                }
+
+                // g. Call strategy.on_tick -> QuoteIntent (still uses BookMetrics)
+                let position = if is_paper_mode {
+                    paper_engine.as_ref().unwrap().pnl().position()
+                } else {
+                    reconciler.as_ref().unwrap().position()
+                };
                 let intent = strategy.on_tick(&metrics, position, &config.strategy);
 
-                // e. Risk gate
+                // h. Risk gate
                 if let Err(rejection) = risk_manager.check_quote(
                     &intent,
                     metrics.mid_price,
                     position,
-                    feed_stale,
+                    _feed_stale,
                 ) {
                     tracing::warn!(
                         rejection = %rejection,
                         "Risk gate rejected quote"
                     );
-                    // If kill switch was triggered by the check, next iteration
-                    // will catch the cancellation token.
+                    last_signals = Some(signals);
+                    last_mid_price = Some(metrics.mid_price);
+                    last_spread_ticks = metrics.spread_ticks;
                     continue;
                 }
 
-                // f. Quote Manager reconcile
-                let best_bid = {
-                    let book_guard = book.lock().unwrap();
-                    book_guard.best_bid()
-                };
-                let best_ask = {
-                    let book_guard = book.lock().unwrap();
-                    book_guard.best_ask()
-                };
+                // i. Mode branch: paper vs live execution
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis() as u64;
 
-                if let Err(e) = quote_manager.reconcile(
-                    &intent,
-                    &mut execution_engine,
-                    best_bid,
-                    best_ask,
-                ).await {
-                    tracing::warn!(error = %e, "Quote reconciliation error");
+                if is_paper_mode {
+                    let pe = paper_engine.as_mut().unwrap();
+
+                    // Reconcile quotes with shadow order book
+                    {
+                        let book_guard = book.lock().unwrap();
+                        pe.reconcile_quotes(&intent, &book_guard, now_ms);
+                    }
+
+                    // Get recent trades for fill simulation
+                    let recent_trades: Vec<Trade> = {
+                        let tb = trade_buffer.lock().unwrap();
+                        tb.iter().filter(|t| t.timestamp > last_trade_check_ms).cloned().collect()
+                    };
+                    last_trade_check_ms = now_ms;
+
+                    // Simulate fills
+                    let fills = pe.simulate_fills(&recent_trades, now_ms);
+
+                    // Log fills
+                    if !fills.is_empty() {
+                        if let Some(ref mut logger) = trade_logger {
+                            for fill in &fills {
+                                let entry = TradeLogEntry {
+                                    timestamp_ms: fill.fill_time,
+                                    event_type: "FILL".to_string(),
+                                    order_id: fill.order_id.clone(),
+                                    side: match fill.side {
+                                        Side::Buy => "Buy".to_string(),
+                                        Side::Sell => "Sell".to_string(),
+                                    },
+                                    price_ticks: fill.price.as_ticks(),
+                                    qty_lots: fill.qty.as_raw(),
+                                    position_after: pe.pnl().position(),
+                                    realized_pnl_ticks: pe.pnl().realized_pnl_ticks(),
+                                    unrealized_pnl_ticks: pe.pnl().unrealized_pnl_ticks(mid_ticks),
+                                    microprice: signals.microprice,
+                                    raw_ofi: signals.raw_ofi,
+                                    vol_fast: signals.vol_fast,
+                                    vol_slow: signals.vol_slow,
+                                };
+                                if let Err(e) = logger.log(&entry) {
+                                    tracing::error!(error = %e, "Failed to log paper trade");
+                                }
+                            }
+                        }
+
+                        tracing::info!(
+                            fill_count = fills.len(),
+                            position = pe.pnl().position(),
+                            realized_pnl = pe.pnl().realized_pnl_ticks(),
+                            "Paper fills simulated"
+                        );
+                    }
+                } else {
+                    // Live mode: quote manager reconcile
+                    let best_bid = {
+                        let book_guard = book.lock().unwrap();
+                        book_guard.best_bid()
+                    };
+                    let best_ask = {
+                        let book_guard = book.lock().unwrap();
+                        book_guard.best_ask()
+                    };
+
+                    let qm = quote_manager.as_mut().unwrap();
+                    let ee = execution_engine.as_mut().unwrap();
+                    if let Err(e) = qm.reconcile(&intent, ee, best_bid, best_ask).await {
+                        tracing::warn!(error = %e, "Quote reconciliation error");
+                    }
+
+                    // Periodic reconciliation (self-throttled)
+                    let recon = reconciler.as_mut().unwrap();
+                    let rc = rest_client.as_ref().unwrap();
+                    if let Err(e) = recon.reconcile(rc, &symbol).await {
+                        tracing::warn!(error = %e, "Position reconciliation error");
+                    }
                 }
 
-                // g. Periodic reconciliation (self-throttled)
-                if let Err(e) = reconciler.reconcile(&rest_client, &symbol).await {
-                    tracing::warn!(error = %e, "Position reconciliation error");
-                }
-
-                // Update tracked metrics for stats
+                // Update tracked state for stats
+                last_signals = Some(signals);
                 last_mid_price = Some(metrics.mid_price);
                 last_spread_ticks = metrics.spread_ticks;
             }
 
-            Some(order_update) = order_rx.recv() => {
-                // Private WS order/fill update
-                // a. Update QuoteManager resting state
-                quote_manager.on_order_update(
+            Some(order_update) = rx.recv() => {
+                // Private WS order/fill update (live mode only)
+                if is_paper_mode {
+                    continue; // Should never happen, but guard anyway
+                }
+
+                let qm = quote_manager.as_mut().unwrap();
+
+                // Update QuoteManager resting state
+                qm.on_order_update(
                     &order_update.order_link_id,
                     &order_update.order_status,
                 );
 
-                // b. Process fills
+                // Process fills
                 if order_update.order_status == "Filled"
                     || order_update.order_status == "PartiallyFilled"
                 {
-                    // Parse fill quantity
                     let cum_exec_qty: f64 = order_update.cum_exec_qty.parse().unwrap_or(0.0);
                     let fill_qty_lots = (cum_exec_qty / lot_size).round() as u64;
 
@@ -221,11 +425,6 @@ pub async fn run_strategy_loop(
                         } else {
                             Side::Sell
                         };
-
-                        // Update reconciler position
-                        // Note: for PartiallyFilled, this is cumulative -- we only track
-                        // the latest cumulative position. For simplicity, we reset on each update.
-                        // A more sophisticated approach would track per-order fills.
 
                         let avg_price: f64 = order_update.avg_price.parse().unwrap_or(0.0);
 
@@ -239,8 +438,7 @@ pub async fn run_strategy_loop(
                         );
 
                         if order_update.order_status == "Filled" {
-                            // Full fill: update position by the full quantity
-                            reconciler.update_position(side, Quantity::from_raw(fill_qty_lots));
+                            reconciler.as_mut().unwrap().update_position(side, Quantity::from_raw(fill_qty_lots));
                         }
                     }
                 } else if order_update.order_status == "Rejected" {
@@ -252,38 +450,105 @@ pub async fn run_strategy_loop(
             }
 
             _ = stats_interval.tick() => {
-                // OBS-02: Periodic stats output
-                let position = reconciler.position();
-                let daily_pnl = risk_manager.daily_pnl_ticks();
-                let bid_price = quote_manager.resting_bid_price();
-                let ask_price = quote_manager.resting_ask_price();
+                // OBS-02: Periodic stats output with signal values
+                let position: i64;
+                let rpnl: i64;
+                let upnl: i64;
+
+                if is_paper_mode {
+                    let pe = paper_engine.as_ref().unwrap();
+                    position = pe.pnl().position();
+                    rpnl = pe.pnl().realized_pnl_ticks();
+                    let mid = last_mid_price.map(|p| p.as_ticks()).unwrap_or(0);
+                    upnl = pe.pnl().unrealized_pnl_ticks(mid);
+                } else {
+                    position = reconciler.as_ref().unwrap().position();
+                    rpnl = risk_manager.daily_pnl_ticks();
+                    upnl = 0; // Live mode doesn't track unrealized in this simple display
+                };
+
                 let mid_str = last_mid_price
-                    .map(|p| format!("{:.2}", p.to_f64(tick_size)))
-                    .unwrap_or_else(|| "N/A".to_string());
-                let bid_str = bid_price
-                    .map(|p| format!("{:.2}", p.to_f64(tick_size)))
-                    .unwrap_or_else(|| "N/A".to_string());
-                let ask_str = ask_price
                     .map(|p| format!("{:.2}", p.to_f64(tick_size)))
                     .unwrap_or_else(|| "N/A".to_string());
                 let ks_status = if kill_switch.is_active() { "ACTIVE" } else { "ok" };
 
+                // Build signal portion of stats
+                let (microprice_str, ofi_str, vol_f_str, vol_s_str, imb5_str, warm_str) =
+                    if let Some(ref sig) = last_signals {
+                        (
+                            format!("{:.1}", sig.microprice),
+                            format!("{:.2}", sig.raw_ofi),
+                            format!("{:.4}", sig.vol_fast),
+                            format!("{:.4}", sig.vol_slow),
+                            format!("{:.3}", sig.imbalance_5),
+                            if sig.all_warm { "yes" } else { "no" },
+                        )
+                    } else {
+                        (
+                            "N/A".to_string(),
+                            "N/A".to_string(),
+                            "N/A".to_string(),
+                            "N/A".to_string(),
+                            "N/A".to_string(),
+                            "no",
+                        )
+                    };
+
                 tracing::info!(
-                    "STATS | pos={pos} | pnl={pnl}t | spread={spread}t | bid={bid} | ask={ask} | mid={mid} | ks={ks}",
+                    "STATS | pos={pos} | rpnl={rpnl}t | upnl={upnl}t | spread={spread}t | mid={mid} | microprice={mp} | ofi={ofi} | vol_f={vf} | vol_s={vs} | imb5={imb5} | warm={warm} | ks={ks}",
                     pos = position,
-                    pnl = daily_pnl,
+                    rpnl = rpnl,
+                    upnl = upnl,
                     spread = last_spread_ticks,
-                    bid = bid_str,
-                    ask = ask_str,
                     mid = mid_str,
+                    mp = microprice_str,
+                    ofi = ofi_str,
+                    vf = vol_f_str,
+                    vs = vol_s_str,
+                    imb5 = imb5_str,
+                    warm = warm_str,
                     ks = ks_status,
                 );
             }
         }
     }
 
+    // Flush trade logger on shutdown
+    if let Some(ref mut logger) = trade_logger {
+        let _ = logger.flush();
+    }
+
     tracing::info!("Strategy loop shutdown complete");
     Ok(())
+}
+
+/// Generate a date string for trade log filenames (YYYYMMDD format).
+fn chrono_date_string() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    // Simple date computation without chrono dependency
+    let days = secs / 86400;
+    // Unix epoch is 1970-01-01
+    let (year, month, day) = days_to_ymd(days);
+    format!("{:04}{:02}{:02}", year, month, day)
+}
+
+/// Convert days since Unix epoch to (year, month, day).
+fn days_to_ymd(days: u64) -> (u64, u64, u64) {
+    // Civil calendar algorithm from Howard Hinnant
+    let z = days + 719468;
+    let era = z / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    (y, m, d)
 }
 
 /// Parse exchange position from API response.
