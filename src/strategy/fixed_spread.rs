@@ -16,6 +16,12 @@ pub struct FixedSpreadState {
     last_mid_price: Option<Price>,
 }
 
+impl Default for FixedSpreadState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl FixedSpreadState {
     /// Create a new FixedSpreadState with no prior mid-price.
     pub fn new() -> Self {

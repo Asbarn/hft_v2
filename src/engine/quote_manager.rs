@@ -265,25 +265,23 @@ impl QuoteManager {
         &mut self,
         engine: &mut ExecutionEngine,
     ) -> Result<()> {
-        if let Some(bid) = self.resting_bid.take() {
-            if let Err(e) = engine.cancel_order(&bid.order_link_id).await {
+        if let Some(bid) = self.resting_bid.take()
+            && let Err(e) = engine.cancel_order(&bid.order_link_id).await {
                 tracing::warn!(
                     order_link_id = %bid.order_link_id,
                     error = %e,
                     "Failed to cancel resting bid"
                 );
             }
-        }
 
-        if let Some(ask) = self.resting_ask.take() {
-            if let Err(e) = engine.cancel_order(&ask.order_link_id).await {
+        if let Some(ask) = self.resting_ask.take()
+            && let Err(e) = engine.cancel_order(&ask.order_link_id).await {
                 tracing::warn!(
                     order_link_id = %ask.order_link_id,
                     error = %e,
                     "Failed to cancel resting ask"
                 );
             }
-        }
 
         Ok(())
     }
@@ -302,8 +300,8 @@ impl QuoteManager {
             return;
         }
 
-        if let Some(bid) = &self.resting_bid {
-            if bid.order_link_id == order_link_id {
+        if let Some(bid) = &self.resting_bid
+            && bid.order_link_id == order_link_id {
                 tracing::debug!(
                     order_link_id = %order_link_id,
                     status = new_status,
@@ -312,10 +310,9 @@ impl QuoteManager {
                 self.resting_bid = None;
                 return;
             }
-        }
 
-        if let Some(ask) = &self.resting_ask {
-            if ask.order_link_id == order_link_id {
+        if let Some(ask) = &self.resting_ask
+            && ask.order_link_id == order_link_id {
                 tracing::debug!(
                     order_link_id = %order_link_id,
                     status = new_status,
@@ -323,7 +320,6 @@ impl QuoteManager {
                 );
                 self.resting_ask = None;
             }
-        }
     }
 
     /// Get the current resting bid price, if any.

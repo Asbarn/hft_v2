@@ -116,8 +116,8 @@ pub async fn connect_private_ws(
             msg = stream.next() => {
                 match msg {
                     Some(Ok(Message::Text(ref text))) => {
-                        if let Ok(parsed) = serde_json::from_str::<PrivateWsMessage>(text) {
-                            if parsed.op.as_deref() == Some("auth") {
+                        if let Ok(parsed) = serde_json::from_str::<PrivateWsMessage>(text)
+                            && parsed.op.as_deref() == Some("auth") {
                                 if parsed.success == Some(true) {
                                     tracing::info!("Private WebSocket authenticated successfully");
                                     break;
@@ -126,7 +126,6 @@ pub async fn connect_private_ws(
                                     return Err(anyhow!("Private WS auth failed: {}", reason));
                                 }
                             }
-                        }
                     }
                     Some(Ok(Message::Ping(data))) => {
                         let _ = sink.send(Message::Pong(data)).await;
@@ -173,9 +172,9 @@ pub async fn connect_private_ws(
                     }
 
                     // Order updates
-                    if let Some(topic) = &parsed.topic {
-                        if topic == "order.linear" {
-                            if let Some(data_array) = parsed.data {
+                    if let Some(topic) = &parsed.topic
+                        && topic == "order.linear"
+                            && let Some(data_array) = parsed.data {
                                 for item in data_array {
                                     match serde_json::from_value::<OrderUpdate>(item) {
                                         Ok(update) => {
@@ -199,8 +198,6 @@ pub async fn connect_private_ws(
                                     }
                                 }
                             }
-                        }
-                    }
                 }
             }
             Ok(Message::Ping(data)) => {

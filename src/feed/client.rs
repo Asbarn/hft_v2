@@ -604,8 +604,8 @@ fn handle_message(
 /// Log BookMetrics at info level.
 fn log_book_metrics(maintainer: &BookMaintainer, config: &Config) {
     let book = maintainer.book();
-    if book.is_initialized() {
-        if let Some(metrics) = BookMetrics::compute(&book) {
+    if book.is_initialized()
+        && let Some(metrics) = BookMetrics::compute(&book) {
             let mid_f64 = metrics.mid_price.as_ticks() as f64 * config.symbol.tick_size;
             tracing::info!(
                 mid_price = format!("{:.2}", mid_f64),
@@ -615,5 +615,4 @@ fn log_book_metrics(maintainer: &BookMaintainer, config: &Config) {
                 "BookMetrics"
             );
         }
-    }
 }
