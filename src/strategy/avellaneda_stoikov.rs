@@ -44,43 +44,141 @@ impl AvellanedaStoikovState {
         }
     }
 
-    /// Compute reservation price in tick-space (stub).
+    /// Compute reservation price in tick-space.
+    ///
+    /// r = microprice - q * gamma * sigma^2 * tau
+    ///
+    /// From Avellaneda & Stoikov (2008), Eq. (10): the market maker's indifference
+    /// price adjusted for inventory risk. Positive q (long) pushes r below microprice,
+    /// incentivizing selling. Negative q (short) pushes r above, incentivizing buying.
+    ///
+    /// - `microprice`: quantity-weighted mid-price (f64, tick-space)
+    /// - `q`: signed inventory in lots (positive = long)
+    /// - `gamma`: risk aversion parameter
+    /// - `sigma`: volatility (ticks/sqrt-interval, from EWMA)
+    /// - `tau`: time remaining fraction [0.001, 1.0]
     #[inline]
     pub fn reservation_price(microprice: f64, q: f64, gamma: f64, sigma: f64, tau: f64) -> f64 {
-        0.0
+        microprice - q * gamma * sigma * sigma * tau
     }
 
-    /// Compute optimal spread in ticks (stub).
+    /// Compute optimal spread in ticks.
+    ///
+    /// delta = gamma * sigma^2 * tau + (2/gamma) * ln(1 + gamma/kappa)
+    ///
+    /// From Avellaneda & Stoikov (2008), Eq. (13): the total spread (bid-to-ask)
+    /// that maximizes expected utility. The first term captures volatility/time risk,
+    /// the second captures adverse selection via order book density (kappa).
+    ///
+    /// - `gamma`: risk aversion (after dynamic adjustment and flattening)
+    /// - `sigma`: volatility in tick-space
+    /// - `tau`: time remaining fraction
+    /// - `kappa`: order book density parameter (derived from spread bounds)
     #[inline]
     pub fn optimal_spread(gamma: f64, sigma: f64, tau: f64, kappa: f64) -> f64 {
-        0.0
+        gamma * sigma * sigma * tau + (2.0 / gamma) * (1.0 + gamma / kappa).ln()
     }
 
-    /// Derive kappa from configured max spread and current volatility (stub).
+    /// Derive kappa from configured max spread and current volatility.
+    ///
+    /// From the A-S spread formula at tau=1 (session start), solving for kappa:
+    ///   kappa = gamma / (exp((max_spread * gamma - sigma^2 * gamma^2) / 2) - 1)
+    ///
+    /// Returns None if parameters yield non-positive kappa (spread too tight for vol).
+    /// This indicates the configured max_spread is narrower than what the A-S model
+    /// would produce at tau=1, so the model cannot be satisfied.
     pub fn derive_kappa(gamma: f64, sigma: f64, max_spread_ticks: f64) -> Option<f64> {
-        None
+        let exponent = (max_spread_ticks * gamma - sigma * sigma * gamma * gamma) / 2.0;
+        let denom = exponent.exp() - 1.0;
+        if denom <= 1e-12 || denom.is_nan() || denom.is_infinite() {
+            return None;
+        }
+        let kappa = gamma / denom;
+        if kappa <= 0.0 || kappa.is_nan() {
+            return None;
+        }
+        Some(kappa)
     }
 
-    /// Compute dynamic gamma that increases risk aversion near inventory limits (stub).
+    /// Compute dynamic gamma that increases risk aversion near inventory limits.
+    ///
+    /// gamma_dyn = gamma_base * (1 + (position / max_position)^2)
+    ///
+    /// Quadratic scaling: gentle increase near zero inventory, sharp increase
+    /// near position limits. At max inventory, gamma doubles (2x risk aversion).
+    /// Symmetric for long and short positions.
     #[inline]
     pub fn dynamic_gamma(gamma_base: f64, position: i64, max_position: i64) -> f64 {
-        0.0
+        if max_position == 0 {
+            return gamma_base;
+        }
+        let ratio = position as f64 / max_position as f64;
+        gamma_base * (1.0 + ratio * ratio)
     }
 
-    /// Compute tau: fraction of trading session remaining (stub).
+    /// Compute tau: fraction of trading session remaining.
+    ///
+    /// tau = remaining / duration, clamped to [0.001, 1.0].
+    /// For 24/7 crypto markets, session is a configurable rolling window
+    /// (e.g., 8 hours aligned with funding periods).
+    ///
+    /// - `session_start_ms`: session start time (ms since epoch)
+    /// - `session_duration_ms`: total session duration (ms); 0 = infinite horizon (tau=1.0)
+    /// - `now_ms`: current time (ms since epoch)
     #[inline]
     pub fn compute_tau(session_start_ms: u64, session_duration_ms: u64, now_ms: u64) -> f64 {
-        0.0
+        if session_duration_ms == 0 {
+            return 1.0; // Infinite horizon
+        }
+        let elapsed = now_ms.saturating_sub(session_start_ms);
+        let remaining = session_duration_ms.saturating_sub(elapsed);
+        let tau = remaining as f64 / session_duration_ms as f64;
+        tau.clamp(0.001, 1.0)
     }
 
-    /// Compute flattening gamma multiplier when tau is below threshold (stub).
+    /// Compute flattening gamma multiplier when tau is below threshold.
+    ///
+    /// When tau >= threshold: multiplier = 1.0 (no flattening effect)
+    /// When tau < threshold: multiplier = 1 + flatten_factor * (1 - tau/threshold)^2
+    ///
+    /// This progressively increases gamma as session end approaches,
+    /// making the reservation price more aggressive about reducing inventory.
+    /// Quadratic urgency avoids sudden jumps at the threshold boundary.
     #[inline]
     pub fn flatten_gamma_multiplier(tau: f64, threshold: f64, flatten_factor: f64) -> f64 {
-        0.0
+        if tau >= threshold {
+            return 1.0;
+        }
+        let urgency = 1.0 - tau / threshold;
+        1.0 + flatten_factor * urgency * urgency
     }
 
-    /// Orchestrate the full A-S computation: dynamic gamma, reservation price,
-    /// optimal spread, OFI skew, min-spread floor, hard limits (stub).
+    /// Check if kappa should be recomputed based on sigma change or time elapsed.
+    fn should_recompute_kappa(&self, sigma: f64, now_ms: u64, interval_ms: u64) -> bool {
+        if self.cached_kappa <= 0.0 {
+            return true; // Never computed
+        }
+        // Sigma changed by >10%
+        if self.cached_sigma > 0.0 {
+            let sigma_change = ((sigma - self.cached_sigma) / self.cached_sigma).abs();
+            if sigma_change > 0.10 {
+                return true;
+            }
+        }
+        // Interval elapsed
+        if now_ms.saturating_sub(self.last_kappa_update_ms) >= interval_ms {
+            return true;
+        }
+        false
+    }
+
+    /// Orchestrate the full A-S computation.
+    ///
+    /// Pipeline: dynamic_gamma -> flatten_multiplier -> reservation_price + OFI skew
+    /// -> derive_kappa (or use cached) -> optimal_spread -> bid/ask -> min_spread floor
+    /// -> hard position limits -> QuoteIntent
+    ///
+    /// Requires `signals.all_warm == true` (caller gates this).
     pub fn compute(
         &mut self,
         metrics: &BookMetrics,
@@ -88,7 +186,115 @@ impl AvellanedaStoikovState {
         position: i64,
         config: &StrategyConfig,
     ) -> QuoteIntent {
-        QuoteIntent::cancel_all()
+        let as_cfg = config.avellaneda_stoikov.as_ref().unwrap();
+
+        // Get current time
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+
+        // Initialize session start on first call
+        if self.session_start_ms == 0 {
+            self.session_start_ms = now_ms;
+        }
+
+        // 1. Compute session tau
+        let session_duration_ms = (as_cfg.session_duration_hours * 3_600_000.0) as u64;
+        let tau = Self::compute_tau(self.session_start_ms, session_duration_ms, now_ms);
+
+        // Reset session if tau hit the floor (new session)
+        if tau <= 0.001 && session_duration_ms > 0 {
+            self.session_start_ms = now_ms;
+        }
+
+        // 2. Dynamic gamma: increase risk aversion near inventory limits
+        let gamma = Self::dynamic_gamma(as_cfg.gamma_base, position, config.max_position_lots);
+
+        // 3. Flattening multiplier: increase gamma further near end of session
+        let flatten_mult = Self::flatten_gamma_multiplier(
+            tau,
+            as_cfg.flatten_threshold,
+            as_cfg.flatten_factor,
+        );
+        let gamma = gamma * flatten_mult;
+
+        // 4. Volatility from signals (fast EWMA, already in tick-space)
+        let sigma = signals.vol_fast;
+
+        // 5. Kappa: derive or use cached
+        let kappa_interval_ms = as_cfg.kappa_update_interval_secs * 1000;
+        if self.should_recompute_kappa(sigma, now_ms, kappa_interval_ms) {
+            match Self::derive_kappa(gamma, sigma, as_cfg.max_spread_ticks) {
+                Some(k) => {
+                    self.cached_kappa = k;
+                    self.cached_sigma = sigma;
+                    self.last_kappa_update_ms = now_ms;
+                }
+                None => {
+                    // Fallback to kappa_min if derivation fails
+                    tracing::warn!(
+                        gamma = gamma,
+                        sigma = sigma,
+                        max_spread = as_cfg.max_spread_ticks,
+                        "derive_kappa returned None, using kappa_min={}",
+                        as_cfg.kappa_min
+                    );
+                    self.cached_kappa = as_cfg.kappa_min;
+                    self.cached_sigma = sigma;
+                    self.last_kappa_update_ms = now_ms;
+                }
+            }
+        }
+        let kappa = self.cached_kappa;
+
+        // 6. Reservation price: r = microprice - q * gamma * sigma^2 * tau
+        let q = position as f64;
+        let reservation = Self::reservation_price(signals.microprice, q, gamma, sigma, tau);
+
+        // 7. OFI skew: shift reservation price by OFI signal
+        let reservation = reservation + as_cfg.ofi_skew_factor * signals.log_ofi;
+
+        // 8. Optimal spread
+        let spread = Self::optimal_spread(gamma, sigma, tau, kappa);
+
+        // 9. Compute bid/ask from reservation price and half-spread
+        let half_spread = spread / 2.0;
+        let mut bid_ticks = (reservation - half_spread).round() as i64;
+        let mut ask_ticks = (reservation + half_spread).round() as i64;
+
+        // 10. Enforce minimum spread floor (MM-07)
+        let effective_spread = ask_ticks - bid_ticks;
+        if effective_spread < config.min_spread_ticks {
+            let deficit = config.min_spread_ticks - effective_spread;
+            bid_ticks -= (deficit + 1) / 2;
+            ask_ticks += deficit / 2;
+        }
+
+        // 11. Apply hard position limits (MM-05)
+        let bid_price = if position >= config.max_position_lots {
+            None // At max long, suppress buying
+        } else {
+            Some(Price::from_ticks(bid_ticks))
+        };
+
+        let ask_price = if position <= -config.max_position_lots {
+            None // At max short, suppress selling
+        } else {
+            Some(Price::from_ticks(ask_ticks))
+        };
+
+        // Update last_mid_price for refresh detection
+        self.last_mid_price = Some(metrics.mid_price);
+
+        let order_qty = Quantity::from_raw(config.order_qty_lots);
+
+        QuoteIntent {
+            bid_price,
+            bid_qty: order_qty,
+            ask_price,
+            ask_qty: order_qty,
+        }
     }
 
     /// Returns true if quotes should be refreshed based on mid-price change.
@@ -477,7 +683,9 @@ mod tests {
     fn test_compute_ofi_skew_shifts_reservation() {
         let mut state1 = AvellanedaStoikovState::new();
         let mut state2 = AvellanedaStoikovState::new();
-        let config = test_strategy_config();
+        let mut config = test_strategy_config();
+        // Use a large OFI skew factor so the shift is visible after rounding
+        config.avellaneda_stoikov.as_mut().unwrap().ofi_skew_factor = 5.0;
         let metrics = test_metrics(1000);
 
         // Positive OFI (buying pressure) should shift reservation price up
