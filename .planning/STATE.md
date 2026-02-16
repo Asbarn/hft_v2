@@ -5,23 +5,23 @@
 See: .planning/PROJECT.md (updated 2026-02-15)
 
 **Core value:** The shared signal infrastructure computed once per tick and consumed by all strategies must be correct, fast, and zero-allocation -- everything else builds on this foundation
-**Current focus:** Phase 4 in progress -- Signal infrastructure and paper trading engine
+**Current focus:** Phase 4 complete -- Signal infrastructure and paper trading fully integrated
 
 ## Current Position
 
-Phase: 4 of 6 (Paper Trading and Signals)
-Plan: 2 of 3 in current phase (complete)
-Status: In progress
-Last activity: 2026-02-16 -- Plan 04-02 complete: Paper trading engine (shadow orders, fill sim, P&L, trade log, PaperConfig)
+Phase: 4 of 6 (Paper Trading and Signals) -- COMPLETE
+Plan: 3 of 3 in current phase (complete)
+Status: Phase complete
+Last activity: 2026-02-16 -- Plan 04-03 complete: Integration wiring (shared state, signal engine in loop, paper mode, enriched stats)
 
-Progress: [████████░░] 75%
+Progress: [████████░░] 80%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 12
-- Average duration: 8.4 min
-- Total execution time: 1.7 hours
+- Total plans completed: 13
+- Average duration: 8.3 min
+- Total execution time: 1.8 hours
 
 **By Phase:**
 
@@ -30,11 +30,11 @@ Progress: [████████░░] 75%
 | 01-foundation | 3/3 | 13 min | 4.3 min |
 | 02-order-book | 4/4 | 40 min | 10.0 min |
 | 03-market-maker | 3/3 | 26 min | 8.7 min |
-| 04-signals | 2/3 | 23 min | 11.5 min |
+| 04-signals | 3/3 | 30 min | 10.0 min |
 
 **Recent Trend:**
-- Last 5 plans: 03-02 (4 min), 03-03 (17 min), 04-01 (10 min), 04-02 (13 min)
-- Trend: Phase 4 plans averaging ~12 min due to more complex cross-cutting changes and pre-existing fix overhead
+- Last 5 plans: 03-03 (17 min), 04-01 (10 min), 04-02 (13 min), 04-03 (7 min)
+- Trend: Phase 4 integration plan completed faster (7 min) due to clean interfaces from prior plans
 
 *Updated after each plan completion*
 
@@ -102,6 +102,10 @@ Recent decisions affecting current work:
 - [04-02]: P&L in ticks (i64) to avoid f64 drift, matching risk module daily_pnl_ticks pattern
 - [04-02]: TradeLogger flushes every 100 entries for batched I/O without excessive buffering
 - [04-02]: PaperConfig.mode field ('paper'/'live') prepares for future mode switching
+- [04-03]: SignalEngine::update_from_data takes pre-extracted values to avoid holding book/ticker locks during computation
+- [04-03]: Warmup gate logs every 5s (not every tick) to prevent log flooding during warmup period
+- [04-03]: Dummy unbounded channel for paper mode order_rx (never yields, clean select! pattern)
+- [04-03]: Date string via Howard Hinnant algorithm instead of chrono dependency
 
 ### Pending Todos
 
@@ -116,5 +120,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-16
-Stopped at: Completed 04-02-PLAN.md (Paper trading engine: shadow orders, fill sim, P&L, trade log, PaperConfig). Next: 04-03 (Integration wiring)
+Stopped at: Completed 04-03-PLAN.md (Integration wiring: shared state, signal engine in loop, paper mode, enriched stats). Phase 4 complete. Next: Phase 5 (Avellaneda-Stoikov pricing model)
 Resume file: None
