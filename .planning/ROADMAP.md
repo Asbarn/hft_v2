@@ -15,7 +15,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 1: Foundation and Connectivity** - Core types, configuration, logging, and live Bybit WebSocket feed
 - [x] **Phase 2: Order Book and Basic Execution** - L2 order book with sub-microsecond updates and order lifecycle management
 - [x] **Phase 3: Minimum Viable Market Maker** - Fixed-spread quoting with inventory management and risk checks on live data
-- [x] **Phase 4: Paper Trading Engine and Signal Infrastructure** - Queue-based fill simulation and shared signal computation layer
+- [ ] **Phase 4: Paper Trading Engine and Signal Infrastructure** - Queue-based fill simulation and shared signal computation layer
 - [ ] **Phase 5: Avellaneda-Stoikov and Signal Refinement** - Academic market-making model replaces fixed-spread, full signal suite operational
 - [ ] **Phase 6: Hardening and Performance** - State persistence, crash recovery, SPSC ring buffer, CPU pinning, latency instrumentation
 
@@ -83,12 +83,13 @@ Plans:
   3. Per-strategy and aggregate P&L updates on every simulated fill, and a trade log records every order, fill, and cancel with timestamps
   4. All signals (microprice, raw OFI, stationarized OFI, EWMA volatility fast/slow, book imbalance at 5 and 10 levels) update per tick and are visible in periodic output
   5. Signal warmup gates prevent the strategy from acting until all EWMA estimators report warm
-**Plans**: 3 plans in 2 waves
+**Plans**: 4 plans in 2 waves
 
 Plans:
 - [x] 04-01-PLAN.md -- Signal computation engine: OFI, EWMA volatility, book imbalance, funding rate, BookSignals aggregate (TDD, Wave 1)
 - [x] 04-02-PLAN.md -- Paper trading engine: shadow orders, queue-based fill simulation, P&L tracking, trade log (Wave 1)
 - [x] 04-03-PLAN.md -- Integration: shared state wiring, signal engine in strategy loop, paper trading mode, stats output (Wave 2)
+- [ ] 04-04-PLAN.md -- Gap closure: windowed OFI accumulation and warmup log visibility fix (Wave 3)
 
 ### Phase 5: Avellaneda-Stoikov and Signal Refinement
 **Goal**: The market maker uses Avellaneda-Stoikov reservation pricing with OFI skew and dynamic gamma, replacing the fixed-spread model with academically-grounded quoting
@@ -132,9 +133,9 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4 -> 5 -> 6
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Foundation and Connectivity | 3/3 | ✓ Complete | 2026-02-15 |
-| 2. Order Book and Basic Execution | 4/4 | ✓ Complete | 2026-02-15 |
-| 3. Minimum Viable Market Maker | 3/3 | ✓ Complete | 2026-02-16 |
-| 4. Paper Trading Engine and Signal Infrastructure | 3/3 | ✓ Complete | 2026-02-16 |
+| 1. Foundation and Connectivity | 3/3 | Complete | 2026-02-15 |
+| 2. Order Book and Basic Execution | 4/4 | Complete | 2026-02-15 |
+| 3. Minimum Viable Market Maker | 3/3 | Complete | 2026-02-16 |
+| 4. Paper Trading Engine and Signal Infrastructure | 3/4 | Gap closure | 2026-02-16 |
 | 5. Avellaneda-Stoikov and Signal Refinement | 0/3 | Not started | - |
 | 6. Hardening and Performance | 0/4 | Not started | - |
