@@ -234,10 +234,10 @@ async fn main() -> Result<()> {
 
     tracing::info!("Strategy thread spawned (strategy-hot)");
 
-    // 14. Spawn execution consumer on tokio runtime
+    // 16. Spawn execution consumer on tokio runtime
     let exec_config = config.clone();
     let exec_creds = creds.clone();
-    let exec_symbol = config.symbol.name.clone();
+    let exec_symbol = symbol.clone();
     let exec_kill_switch = kill_switch.clone_ref();
     let exec_epoch = epoch;
     let exec_handle = tokio::spawn(async move {
@@ -258,39 +258,74 @@ async fn main() -> Result<()> {
         }
     });
 
-    // 15. SIGINT handler
+    // 17. Enhanced graceful shutdown on SIGINT
     tokio::select! {
         _ = exec_handle => {
             tracing::info!("Execution consumer exited");
         }
         _ = tokio::signal::ctrl_c() => {
-            tracing::info!("SIGINT received, triggering kill switch");
-            kill_switch.trigger("SIGINT received");
+            tracing::info!("Ctrl+C received, initiating graceful shutdown");
 
-            // Push a Shutdown event to the strategy thread via a brief delay
-            // (the kill switch AtomicBool is the primary signal, but Shutdown
-            // ensures the spin loop exits promptly even if the SPSC is empty)
+            // Step 1: Set kill switch (strategy thread sees immediately via AtomicBool)
+            kill_switch.trigger("Ctrl+C received");
+
+            // Step 2: Brief delay for kill switch to propagate
             tokio::time::sleep(Duration::from_millis(100)).await;
 
-            // Wait for strategy thread to exit (with timeout)
-            let join_timeout = std::time::Duration::from_secs(2);
-            let start = std::time::Instant::now();
+            // Step 3: Cancel all resting orders (REST, async) -- live mode only
+            if !is_paper_mode {
+                if let Some(ref rc) = rest_client_for_recovery {
+                    tracing::info!("Cancelling all resting orders");
+                    if let Err(e) = rc.cancel_all_orders(&symbol).await {
+                        tracing::error!(error = %e, "Failed to cancel orders during shutdown");
+                    }
+                }
+            }
+
+            // Step 4: Wait for strategy thread to join (with 3-second timeout)
+            //   strategy_hot_loop exits quickly after seeing kill switch,
+            //   persists state on exit (and via StateGuard Drop on panic).
+            let join_start = std::time::Instant::now();
+            let thread_panicked;
             loop {
                 if strategy_handle.is_finished() {
-                    let _ = strategy_handle.join();
+                    match strategy_handle.join() {
+                        Ok(()) => {
+                            tracing::info!("Strategy thread joined cleanly");
+                            thread_panicked = false;
+                        }
+                        Err(e) => {
+                            tracing::error!("Strategy thread panicked: {:?}", e);
+                            thread_panicked = true;
+                        }
+                    }
                     break;
                 }
-                if start.elapsed() > join_timeout {
-                    tracing::warn!("Strategy thread did not exit within timeout");
+                if join_start.elapsed().as_secs() >= 3 {
+                    tracing::warn!("Strategy thread did not exit within 3 seconds");
+                    thread_panicked = true;
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
+
+            // Step 5: If strategy thread panicked or timed out, state may need recovery.
+            // The StateGuard Drop impl inside strategy_hot_loop ensures state is saved
+            // even on panic (during stack unwinding). Log a warning if it didn't exit cleanly.
+            if thread_panicked {
+                tracing::warn!(
+                    "Strategy thread did not exit cleanly -- \
+                     StateGuard Drop should have saved state"
+                );
+            }
+
+            // Step 6: Abort feed tasks (closes WebSocket connections)
+            feed_handle.abort();
         }
     }
 
-    // 16. Final cleanup
-    feed_handle.abort();
+    // 18. Final cleanup
+    // (_log_guard drops at end of main, flushing logs)
     tracing::info!("HFT Engine shutdown complete");
     Ok(())
 }
