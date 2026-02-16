@@ -14,6 +14,7 @@ pub struct Config {
     pub strategy: StrategyConfig,
     pub risk: RiskConfig,
     pub observability: ObservabilityConfig,
+    pub signals: SignalsConfig,
 }
 
 /// Strategy configuration for the quoting engine.
@@ -63,6 +64,15 @@ pub struct RiskConfig {
 pub struct ObservabilityConfig {
     /// Interval in seconds between periodic stats output (1-60).
     pub stats_interval_secs: u64,
+}
+
+/// Signal computation configuration.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SignalsConfig {
+    /// EWMA fast volatility decay factor (range: 0.5-0.99, default: 0.86)
+    pub ewma_fast_lambda: f64,
+    /// EWMA slow volatility decay factor (range: 0.5-0.99, default: 0.94)
+    pub ewma_slow_lambda: f64,
 }
 
 /// Exchange connection settings.

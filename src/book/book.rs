@@ -256,6 +256,44 @@ impl ArrayOrderBook {
         self.lot_size
     }
 
+    /// Return the top N bid levels as (Price, Quantity) pairs, sorted by price descending (best first).
+    /// Scans from `best_bid_offset` forward, collecting up to `n` non-zero levels.
+    /// Returns empty vec if no bids exist.
+    pub fn top_n_bids(&self, n: usize) -> Vec<(Price, Quantity)> {
+        if self.best_bid_offset >= NO_BEST {
+            return Vec::new();
+        }
+        let mut result = Vec::with_capacity(n);
+        for idx in self.best_bid_offset..BOOK_DEPTH {
+            if self.bids[idx].as_raw() > 0 {
+                result.push((self.bid_idx_to_price(idx), self.bids[idx]));
+                if result.len() >= n {
+                    break;
+                }
+            }
+        }
+        result
+    }
+
+    /// Return the top N ask levels as (Price, Quantity) pairs, sorted by price ascending (best first).
+    /// Scans from `best_ask_offset` forward, collecting up to `n` non-zero levels.
+    /// Returns empty vec if no asks exist.
+    pub fn top_n_asks(&self, n: usize) -> Vec<(Price, Quantity)> {
+        if self.best_ask_offset >= NO_BEST {
+            return Vec::new();
+        }
+        let mut result = Vec::with_capacity(n);
+        for idx in self.best_ask_offset..BOOK_DEPTH {
+            if self.asks[idx].as_raw() > 0 {
+                result.push((self.ask_idx_to_price(idx), self.asks[idx]));
+                if result.len() >= n {
+                    break;
+                }
+            }
+        }
+        result
+    }
+
     /// Clear the book, resetting to uninitialized state.
     pub fn clear(&mut self) {
         self.bids.fill(Quantity::ZERO);
@@ -637,5 +675,71 @@ mod tests {
         // Metadata reflects the new snapshot
         assert_eq!(book.last_update_id(), 1);
         assert_eq!(book.last_seq(), 600);
+    }
+
+    #[test]
+    fn test_top_n_bids_5_levels() {
+        let mut book = make_book();
+        let (bids, asks) = five_level_snapshot();
+        book.apply_snapshot(&bids, &asks, 1, 100, 1000);
+
+        let top_bids = book.top_n_bids(5);
+        assert_eq!(top_bids.len(), 5);
+        // Prices should be in descending order (best first)
+        assert_eq!(top_bids[0].0, Price::from_f64(100.00, TICK_SIZE));
+        assert_eq!(top_bids[1].0, Price::from_f64(99.90, TICK_SIZE));
+        assert_eq!(top_bids[2].0, Price::from_f64(99.80, TICK_SIZE));
+        assert_eq!(top_bids[3].0, Price::from_f64(99.70, TICK_SIZE));
+        assert_eq!(top_bids[4].0, Price::from_f64(99.60, TICK_SIZE));
+        // Check quantities
+        assert_eq!(top_bids[0].1, Quantity::from_f64(1.000, LOT_SIZE_RECIP));
+        assert_eq!(top_bids[1].1, Quantity::from_f64(2.000, LOT_SIZE_RECIP));
+        assert_eq!(top_bids[2].1, Quantity::from_f64(3.000, LOT_SIZE_RECIP));
+        assert_eq!(top_bids[3].1, Quantity::from_f64(4.000, LOT_SIZE_RECIP));
+        assert_eq!(top_bids[4].1, Quantity::from_f64(5.000, LOT_SIZE_RECIP));
+    }
+
+    #[test]
+    fn test_top_n_asks_5_levels() {
+        let mut book = make_book();
+        let (bids, asks) = five_level_snapshot();
+        book.apply_snapshot(&bids, &asks, 1, 100, 1000);
+
+        let top_asks = book.top_n_asks(5);
+        assert_eq!(top_asks.len(), 5);
+        // Prices should be in ascending order (best first)
+        assert_eq!(top_asks[0].0, Price::from_f64(100.10, TICK_SIZE));
+        assert_eq!(top_asks[1].0, Price::from_f64(100.20, TICK_SIZE));
+        assert_eq!(top_asks[2].0, Price::from_f64(100.30, TICK_SIZE));
+        assert_eq!(top_asks[3].0, Price::from_f64(100.40, TICK_SIZE));
+        assert_eq!(top_asks[4].0, Price::from_f64(100.50, TICK_SIZE));
+        // Check quantities
+        assert_eq!(top_asks[0].1, Quantity::from_f64(1.500, LOT_SIZE_RECIP));
+        assert_eq!(top_asks[1].1, Quantity::from_f64(2.500, LOT_SIZE_RECIP));
+        assert_eq!(top_asks[2].1, Quantity::from_f64(3.500, LOT_SIZE_RECIP));
+        assert_eq!(top_asks[3].1, Quantity::from_f64(4.500, LOT_SIZE_RECIP));
+        assert_eq!(top_asks[4].1, Quantity::from_f64(5.500, LOT_SIZE_RECIP));
+    }
+
+    #[test]
+    fn test_top_n_empty_book() {
+        let book = make_book();
+        assert!(book.top_n_bids(5).is_empty());
+        assert!(book.top_n_asks(5).is_empty());
+    }
+
+    #[test]
+    fn test_top_n_fewer_than_requested() {
+        let mut book = make_book();
+        // Only 2 bid levels, 2 ask levels
+        let bids = vec![level("100.00", "1.000"), level("99.90", "2.000")];
+        let asks = vec![level("100.10", "1.500"), level("100.20", "2.500")];
+        book.apply_snapshot(&bids, &asks, 1, 100, 1000);
+
+        let top_bids = book.top_n_bids(5);
+        assert_eq!(top_bids.len(), 2, "should return only available levels");
+
+        let top_asks = book.top_n_asks(5);
+        assert_eq!(top_asks.len(), 2, "should return only available levels");
     }
 }

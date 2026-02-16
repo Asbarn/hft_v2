@@ -179,7 +179,7 @@ mod tests {
     use super::*;
     use crate::config::settings::{
         BookConfig, ExchangeConfig, ExecutionConfig, FeedConfig, LoggingConfig,
-        ObservabilityConfig, RiskConfig, StrategyConfig, SymbolConfig,
+        ObservabilityConfig, RiskConfig, SignalsConfig, StrategyConfig, SymbolConfig,
     };
 
     fn valid_config() -> Config {
@@ -234,6 +234,10 @@ mod tests {
             },
             observability: ObservabilityConfig {
                 stats_interval_secs: 5,
+            },
+            signals: SignalsConfig {
+                ewma_fast_lambda: 0.86,
+                ewma_slow_lambda: 0.94,
             },
         }
     }

@@ -72,3 +72,9 @@ price_velocity_sigma = 5.0
 [observability]
 # Interval between periodic stats output (seconds, 1-60)
 stats_interval_secs = 5
+
+[signals]
+# EWMA fast volatility decay (responsive, ~8 sample warmup)
+ewma_fast_lambda = 0.86
+# EWMA slow volatility decay (smooth, ~17 sample warmup)
+ewma_slow_lambda = 0.94
