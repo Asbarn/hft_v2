@@ -354,7 +354,7 @@ pub async fn run_strategy_loop(
                 } else {
                     reconciler.as_ref().unwrap().position()
                 };
-                let intent = strategy.on_tick(&metrics, position, &config.strategy);
+                let intent = strategy.on_tick(&metrics, &signals, position, &config.strategy);
 
                 // h. Risk gate
                 if let Err(rejection) = risk_manager.check_quote(

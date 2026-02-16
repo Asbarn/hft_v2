@@ -127,14 +127,19 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
         );
         if let Some(ref as_cfg) = config.strategy.avellaneda_stoikov {
             ensure!(
-                as_cfg.gamma_base > 0.0,
-                "strategy.avellaneda_stoikov.gamma_base must be > 0, got {}",
+                as_cfg.gamma_base > 0.0 && as_cfg.gamma_base <= 10.0,
+                "strategy.avellaneda_stoikov.gamma_base must be in (0.0, 10.0], got {}",
                 as_cfg.gamma_base
             );
             ensure!(
-                as_cfg.max_spread_ticks > 0.0,
-                "strategy.avellaneda_stoikov.max_spread_ticks must be > 0, got {}",
+                as_cfg.max_spread_ticks > 0.0 && as_cfg.max_spread_ticks <= 1000.0,
+                "strategy.avellaneda_stoikov.max_spread_ticks must be in (0.0, 1000.0], got {}",
                 as_cfg.max_spread_ticks
+            );
+            ensure!(
+                as_cfg.ofi_skew_factor >= 0.0 && as_cfg.ofi_skew_factor <= 10.0,
+                "strategy.avellaneda_stoikov.ofi_skew_factor must be in [0.0, 10.0], got {}",
+                as_cfg.ofi_skew_factor
             );
             ensure!(
                 as_cfg.session_duration_hours >= 0.0,
@@ -142,18 +147,23 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
                 as_cfg.session_duration_hours
             );
             ensure!(
-                as_cfg.flatten_threshold >= 0.0 && as_cfg.flatten_threshold <= 1.0,
-                "strategy.avellaneda_stoikov.flatten_threshold must be in [0.0, 1.0], got {}",
+                as_cfg.flatten_threshold >= 0.0 && as_cfg.flatten_threshold <= 0.5,
+                "strategy.avellaneda_stoikov.flatten_threshold must be in [0.0, 0.5], got {}",
                 as_cfg.flatten_threshold
             );
             ensure!(
-                as_cfg.flatten_factor >= 0.0,
-                "strategy.avellaneda_stoikov.flatten_factor must be >= 0, got {}",
+                as_cfg.flatten_factor >= 0.0 && as_cfg.flatten_factor <= 100.0,
+                "strategy.avellaneda_stoikov.flatten_factor must be in [0.0, 100.0], got {}",
                 as_cfg.flatten_factor
             );
             ensure!(
-                as_cfg.kappa_min > 0.0,
-                "strategy.avellaneda_stoikov.kappa_min must be > 0, got {}",
+                as_cfg.kappa_update_interval_secs >= 1 && as_cfg.kappa_update_interval_secs <= 300,
+                "strategy.avellaneda_stoikov.kappa_update_interval_secs must be in [1, 300], got {}",
+                as_cfg.kappa_update_interval_secs
+            );
+            ensure!(
+                as_cfg.kappa_min > 0.0 && as_cfg.kappa_min <= 100.0,
+                "strategy.avellaneda_stoikov.kappa_min must be in (0.0, 100.0], got {}",
                 as_cfg.kappa_min
             );
         }
@@ -302,7 +312,7 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::config::settings::{
-        BookConfig, ExchangeConfig, ExecutionConfig, FeedConfig, LoggingConfig,
+        AsConfig, BookConfig, ExchangeConfig, ExecutionConfig, FeedConfig, LoggingConfig,
         ObservabilityConfig, PaperConfig, RiskConfig, SignalsConfig, StrategyConfig, SymbolConfig,
     };
 
@@ -745,6 +755,163 @@ mod tests {
                 .contains("tick_interval_ms must be 50-1000"),
             "unexpected error: {err}"
         );
+    }
+
+    // --- Avellaneda-Stoikov validation tests ---
+
+    fn valid_as_config() -> Config {
+        let mut config = valid_config();
+        config.strategy.strategy_type = "avellaneda_stoikov".to_string();
+        config.strategy.avellaneda_stoikov = Some(AsConfig {
+            gamma_base: 0.05,
+            max_spread_ticks: 20.0,
+            ofi_skew_factor: 0.1,
+            session_duration_hours: 8.0,
+            flatten_threshold: 0.05,
+            flatten_factor: 5.0,
+            kappa_update_interval_secs: 30,
+            kappa_min: 0.5,
+        });
+        config
+    }
+
+    #[test]
+    fn test_valid_as_config_passes() {
+        let config = valid_as_config();
+        assert!(validate(&config).is_ok());
+    }
+
+    #[test]
+    fn test_as_missing_section_fails() {
+        let mut config = valid_config();
+        config.strategy.strategy_type = "avellaneda_stoikov".to_string();
+        config.strategy.avellaneda_stoikov = None;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string().contains("avellaneda_stoikov section is required"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_as_gamma_base_zero_fails() {
+        let mut config = valid_as_config();
+        config.strategy.avellaneda_stoikov.as_mut().unwrap().gamma_base = 0.0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string().contains("gamma_base must be in (0.0, 10.0]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_as_gamma_base_too_high_fails() {
+        let mut config = valid_as_config();
+        config.strategy.avellaneda_stoikov.as_mut().unwrap().gamma_base = 11.0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string().contains("gamma_base must be in (0.0, 10.0]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_as_max_spread_ticks_too_high_fails() {
+        let mut config = valid_as_config();
+        config.strategy.avellaneda_stoikov.as_mut().unwrap().max_spread_ticks = 1001.0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string().contains("max_spread_ticks must be in (0.0, 1000.0]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_as_ofi_skew_factor_too_high_fails() {
+        let mut config = valid_as_config();
+        config.strategy.avellaneda_stoikov.as_mut().unwrap().ofi_skew_factor = 11.0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string().contains("ofi_skew_factor must be in [0.0, 10.0]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_as_flatten_threshold_too_high_fails() {
+        let mut config = valid_as_config();
+        config.strategy.avellaneda_stoikov.as_mut().unwrap().flatten_threshold = 0.6;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string().contains("flatten_threshold must be in [0.0, 0.5]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_as_flatten_factor_too_high_fails() {
+        let mut config = valid_as_config();
+        config.strategy.avellaneda_stoikov.as_mut().unwrap().flatten_factor = 101.0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string().contains("flatten_factor must be in [0.0, 100.0]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_as_kappa_update_interval_too_low_fails() {
+        let mut config = valid_as_config();
+        config.strategy.avellaneda_stoikov.as_mut().unwrap().kappa_update_interval_secs = 0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string().contains("kappa_update_interval_secs must be in [1, 300]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_as_kappa_update_interval_too_high_fails() {
+        let mut config = valid_as_config();
+        config.strategy.avellaneda_stoikov.as_mut().unwrap().kappa_update_interval_secs = 301;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string().contains("kappa_update_interval_secs must be in [1, 300]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_as_kappa_min_zero_fails() {
+        let mut config = valid_as_config();
+        config.strategy.avellaneda_stoikov.as_mut().unwrap().kappa_min = 0.0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string().contains("kappa_min must be in (0.0, 100.0]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_as_kappa_min_too_high_fails() {
+        let mut config = valid_as_config();
+        config.strategy.avellaneda_stoikov.as_mut().unwrap().kappa_min = 101.0;
+        let err = validate(&config).unwrap_err();
+        assert!(
+            err.to_string().contains("kappa_min must be in (0.0, 100.0]"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_both_strategy_types_valid() {
+        // fixed_spread should pass
+        let fs = valid_config();
+        assert!(validate(&fs).is_ok(), "fixed_spread should validate");
+
+        // avellaneda_stoikov should pass
+        let as_c = valid_as_config();
+        assert!(validate(&as_c).is_ok(), "avellaneda_stoikov should validate");
     }
 
     // --- Risk validation tests ---
