@@ -55,6 +55,17 @@ max_position_lots = 100
 skew_factor = 0.5
 tick_interval_ms = 100
 
+# --- Avellaneda-Stoikov strategy (uncomment and set strategy_type = "avellaneda_stoikov") ---
+# [strategy.avellaneda_stoikov]
+# gamma_base = 0.05
+# max_spread_ticks = 20
+# ofi_skew_factor = 0.1
+# session_duration_hours = 8
+# flatten_threshold = 0.05
+# flatten_factor = 5.0
+# kappa_update_interval_secs = 30
+# kappa_min = 0.5
+
 [risk]
 # Cross-strategy aggregate max position (lots)
 aggregate_max_position_lots = 100

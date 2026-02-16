@@ -27,7 +27,7 @@ use crate::risk::margin_monitor::{MarginAction, MarginMonitor, WalletData};
 use crate::risk::pre_trade::RiskManager;
 use crate::signals::book_imbalance::compute_imbalance_n;
 use crate::signals::{BookSignals, SignalEngine};
-use crate::strategy::{FixedSpreadState, Strategy};
+use crate::strategy::{AvellanedaStoikovState, FixedSpreadState, Strategy};
 
 /// Run the main strategy event loop.
 ///
@@ -62,8 +62,17 @@ pub async fn run_strategy_loop(
     // Initialize signal engine
     let mut signal_engine = SignalEngine::new(&config.signals);
 
-    // Initialize strategy
-    let mut strategy = Strategy::FixedSpread(FixedSpreadState::new());
+    // Initialize strategy based on config
+    let mut strategy = match config.strategy.strategy_type.as_str() {
+        "avellaneda_stoikov" => {
+            tracing::info!("Initializing Avellaneda-Stoikov strategy");
+            Strategy::AvellanedaStoikov(AvellanedaStoikovState::new())
+        }
+        _ => {
+            tracing::info!("Initializing fixed-spread strategy");
+            Strategy::FixedSpread(FixedSpreadState::new())
+        }
+    };
 
     // Initialize risk manager
     let mut risk_manager = RiskManager::new(
@@ -199,6 +208,7 @@ pub async fn run_strategy_loop(
     let mut last_mid_price: Option<Price> = None;
     let mut last_spread_ticks: i64 = 0;
     let mut last_signals: Option<BookSignals> = None;
+    let mut last_intent: Option<crate::strategy::QuoteIntent> = None;
     let mut last_trade_check_ms: u64 = 0;
     let mut last_warmup_log = std::time::Instant::now();
     let mut warmup_logged_once = false;
@@ -355,6 +365,7 @@ pub async fn run_strategy_loop(
                     reconciler.as_ref().unwrap().position()
                 };
                 let intent = strategy.on_tick(&metrics, &signals, position, &config.strategy);
+                last_intent = Some(intent.clone());
 
                 // h. Risk gate
                 if let Err(rejection) = risk_manager.check_quote(
@@ -579,13 +590,29 @@ pub async fn run_strategy_loop(
                     "N/A".to_string()
                 };
 
+                // Build quote intent portion of stats (bid/ask from last QuoteIntent)
+                let (bid_str, ask_str) = if let Some(ref li) = last_intent {
+                    (
+                        li.bid_price
+                            .map(|p| format!("{:.2}", p.to_f64(tick_size)))
+                            .unwrap_or_else(|| "---".to_string()),
+                        li.ask_price
+                            .map(|p| format!("{:.2}", p.to_f64(tick_size)))
+                            .unwrap_or_else(|| "---".to_string()),
+                    )
+                } else {
+                    ("N/A".to_string(), "N/A".to_string())
+                };
+
                 tracing::info!(
-                    "STATS | pos={pos} | rpnl={rpnl}t | upnl={upnl}t | spread={spread}t | mid={mid} | microprice={mp} | ofi={ofi} | vol_f={vf} | vol_s={vs} | imb5={imb5} | im_rate={im} | warm={warm} | ks={ks}",
+                    "STATS | pos={pos} | rpnl={rpnl}t | upnl={upnl}t | spread={spread}t | mid={mid} | bid={bid} | ask={ask} | microprice={mp} | ofi={ofi} | vol_f={vf} | vol_s={vs} | imb5={imb5} | im_rate={im} | warm={warm} | ks={ks}",
                     pos = position,
                     rpnl = rpnl,
                     upnl = upnl,
                     spread = last_spread_ticks,
                     mid = mid_str,
+                    bid = bid_str,
+                    ask = ask_str,
                     mp = microprice_str,
                     ofi = ofi_str,
                     vf = vol_f_str,
