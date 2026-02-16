@@ -477,7 +477,7 @@ pub async fn run_strategy_loop(
                     if let Some(ref sig) = last_signals {
                         (
                             format!("{:.1}", sig.microprice),
-                            format!("{:.2}", sig.raw_ofi),
+                            format!("{:.4}", sig.raw_ofi),
                             format!("{:.4}", sig.vol_fast),
                             format!("{:.4}", sig.vol_slow),
                             format!("{:.3}", sig.imbalance_5),

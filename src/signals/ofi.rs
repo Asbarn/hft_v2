@@ -1,8 +1,15 @@
-/// OFI (Order Flow Imbalance) estimator using the Cont et al. (2014) formulation.
+use std::collections::VecDeque;
+
+/// OFI (Order Flow Imbalance) estimator using the Cont et al. (2014) formulation
+/// with rolling-window accumulation.
 ///
 /// Tracks consecutive BBO observations and computes:
 /// - Raw OFI: delta_bid - delta_ask based on price changes and quantity updates
 /// - Log-OFI (Wang et al. 2021): same formula but with ln(1 + qty) instead of raw qty
+///
+/// Single-tick OFI values are accumulated over a configurable rolling window
+/// (default 50 ticks = 5 seconds at 100ms intervals). The windowed sum is
+/// returned from update() instead of instantaneous single-tick values.
 ///
 /// Returns None on the first observation (needs two consecutive BBO snapshots).
 pub struct OfiEstimator {
@@ -10,7 +17,20 @@ pub struct OfiEstimator {
     prev_bid_qty: Option<u64>,
     prev_ask_price: Option<i64>,
     prev_ask_qty: Option<u64>,
+    /// Rolling buffer of raw single-tick OFI values
+    raw_window: VecDeque<f64>,
+    /// Rolling buffer of log single-tick OFI values
+    log_window: VecDeque<f64>,
+    /// Running sum of raw window (avoid re-summing on each tick)
+    raw_sum: f64,
+    /// Running sum of log window
+    log_sum: f64,
+    /// Window capacity (number of ticks to accumulate over)
+    window_size: usize,
 }
+
+/// Default window size: 50 ticks = 5 seconds at 100ms tick intervals.
+const DEFAULT_WINDOW_SIZE: usize = 50;
 
 impl Default for OfiEstimator {
     fn default() -> Self {
@@ -20,16 +40,27 @@ impl Default for OfiEstimator {
 
 impl OfiEstimator {
     pub fn new() -> Self {
+        Self::with_window_size(DEFAULT_WINDOW_SIZE)
+    }
+
+    /// Create an OFI estimator with a custom rolling window size.
+    pub fn with_window_size(window_size: usize) -> Self {
         Self {
             prev_bid_price: None,
             prev_bid_qty: None,
             prev_ask_price: None,
             prev_ask_qty: None,
+            raw_window: VecDeque::with_capacity(window_size),
+            log_window: VecDeque::with_capacity(window_size),
+            raw_sum: 0.0,
+            log_sum: 0.0,
+            window_size,
         }
     }
 
     /// Update with current BBO observation.
-    /// Returns (raw_ofi, log_ofi) or None if this is the first observation.
+    /// Returns (raw_ofi, log_ofi) accumulated over the rolling window,
+    /// or None if this is the first observation.
     pub fn update(
         &mut self,
         bid_price: i64,
@@ -44,19 +75,35 @@ impl OfiEstimator {
             self.prev_ask_qty,
         ) {
             (Some(pb), Some(pq_b), Some(pa), Some(pq_a)) => {
-                // Compute raw OFI
+                // Compute single-tick raw OFI
                 let delta_bid = Self::compute_delta_bid(pb, pq_b, bid_price, bid_qty);
                 let delta_ask = Self::compute_delta_ask(pa, pq_a, ask_price, ask_qty);
-                let raw_ofi = delta_bid - delta_ask;
+                let tick_raw_ofi = delta_bid - delta_ask;
 
-                // Compute log-OFI (replace qty with ln(1+qty))
+                // Compute single-tick log-OFI (replace qty with ln(1+qty))
                 let log_delta_bid =
                     Self::compute_log_delta_bid(pb, pq_b, bid_price, bid_qty);
                 let log_delta_ask =
                     Self::compute_log_delta_ask(pa, pq_a, ask_price, ask_qty);
-                let log_ofi = log_delta_bid - log_delta_ask;
+                let tick_log_ofi = log_delta_bid - log_delta_ask;
 
-                Some((raw_ofi, log_ofi))
+                // Push into rolling windows and update running sums
+                self.raw_window.push_back(tick_raw_ofi);
+                self.raw_sum += tick_raw_ofi;
+                self.log_window.push_back(tick_log_ofi);
+                self.log_sum += tick_log_ofi;
+
+                // Evict oldest if window exceeds capacity
+                if self.raw_window.len() > self.window_size {
+                    if let Some(old_raw) = self.raw_window.pop_front() {
+                        self.raw_sum -= old_raw;
+                    }
+                    if let Some(old_log) = self.log_window.pop_front() {
+                        self.log_sum -= old_log;
+                    }
+                }
+
+                Some((self.raw_sum, self.log_sum))
             }
             _ => None,
         };
@@ -262,5 +309,61 @@ mod tests {
             "log-OFI should dampen extreme sizes: raw={raw}, log={log}");
         assert!(raw > 0.0);
         assert!(log > 0.0);
+    }
+
+    #[test]
+    fn test_windowed_ofi_accumulates() {
+        // Use a small window to keep the test simple
+        let mut ofi = OfiEstimator::with_window_size(10);
+
+        // First observation (baseline)
+        assert!(ofi.update(1000, 100, 1001, 200).is_none());
+
+        // Tick 2: bid price improves -> delta_bid = +150, delta_ask = 0 -> tick_ofi = +150
+        let (raw1, _) = ofi.update(1001, 150, 1001, 200).unwrap();
+        assert_eq!(raw1, 150.0);
+
+        // Tick 3: same prices, bid qty goes up by 50 -> delta_bid = +50, delta_ask = 0 -> tick_ofi = +50
+        // Accumulated: 150 + 50 = 200
+        let (raw2, _) = ofi.update(1001, 200, 1001, 200).unwrap();
+        assert_eq!(raw2, 200.0);
+
+        // Tick 4: bid qty drops by 30 -> delta_bid = -30, delta_ask = 0 -> tick_ofi = -30
+        // Accumulated: 150 + 50 + (-30) = 170
+        let (raw3, _) = ofi.update(1001, 170, 1001, 200).unwrap();
+        assert_eq!(raw3, 170.0);
+    }
+
+    #[test]
+    fn test_window_eviction() {
+        // Window of 3 ticks
+        let mut ofi = OfiEstimator::with_window_size(3);
+
+        // Baseline observation
+        assert!(ofi.update(1000, 100, 1001, 200).is_none());
+
+        // Tick 1: bid improves -> tick_ofi = +150
+        let (raw, _) = ofi.update(1001, 150, 1001, 200).unwrap();
+        assert_eq!(raw, 150.0); // window: [150]
+
+        // Tick 2: same prices, bid qty +50 -> tick_ofi = +50
+        let (raw, _) = ofi.update(1001, 200, 1001, 200).unwrap();
+        assert_eq!(raw, 200.0); // window: [150, 50]
+
+        // Tick 3: bid qty -30 -> tick_ofi = -30
+        let (raw, _) = ofi.update(1001, 170, 1001, 200).unwrap();
+        assert_eq!(raw, 170.0); // window: [150, 50, -30]
+
+        // Tick 4: bid qty +10 -> tick_ofi = +10
+        // Window should evict oldest (150), keeping [50, -30, 10]
+        // Accumulated: 50 + (-30) + 10 = 30
+        let (raw, _) = ofi.update(1001, 180, 1001, 200).unwrap();
+        assert_eq!(raw, 30.0); // window: [50, -30, 10], oldest 150 evicted
+
+        // Tick 5: bid qty +20 -> tick_ofi = +20
+        // Window evicts 50, keeping [-30, 10, 20]
+        // Accumulated: -30 + 10 + 20 = 0
+        let (raw, _) = ofi.update(1001, 200, 1001, 200).unwrap();
+        assert!((raw - 0.0).abs() < 1e-10, "expected ~0, got {raw}"); // window: [-30, 10, 20]
     }
 }
