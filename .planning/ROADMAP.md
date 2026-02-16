@@ -101,12 +101,12 @@ Plans:
   3. Gamma increases automatically as inventory approaches position limits (dynamic risk aversion)
   4. End-of-session inventory flattening narrows quotes and increases aggressiveness as tau approaches zero
   5. Margin monitoring reads Bybit account IM/MM rates and reduces position limits or triggers emergency flatten at configured thresholds
-**Plans**: 3 plans in 2 waves
+**Plans**: 3 plans in 3 waves (sequential)
 
 Plans:
 - [ ] 05-01-PLAN.md -- A-S pure math: reservation price, optimal spread, kappa, dynamic gamma, tau, flattening, OFI skew (TDD, Wave 1)
-- [ ] 05-02-PLAN.md -- Strategy enum integration, on_tick() signature, config validation, engine wiring (Wave 2)
-- [ ] 05-03-PLAN.md -- Margin monitoring: wallet WS, MarginMonitor, tiered risk response (Wave 1)
+- [ ] 05-03-PLAN.md -- Margin monitoring: wallet WS, MarginMonitor, tiered risk response (Wave 2, depends on 05-01)
+- [ ] 05-02-PLAN.md -- Strategy enum integration, on_tick() signature, config validation, engine wiring (Wave 3, depends on 05-01 + 05-03)
 
 ### Phase 6: Hardening and Performance
 **Goal**: The engine is resilient to crashes, restarts cleanly, uses lock-free SPSC communication between threads, pins the hot path to a CPU core, and has latency instrumentation proving the performance budget
