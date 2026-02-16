@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-02-15)
 ## Current Position
 
 Phase: 6 of 6 (Hardening and Performance)
-Plan: 1 of 3 in current phase (2 remaining)
-Status: Phase 06 in progress -- Plan 01 complete
-Last activity: 2026-02-16 -- Plan 06-01 complete: SPSC thread separation with rtrb lock-free ring buffers, dedicated strategy std::thread, 328 tests passing
+Plan: 2 of 3 in current phase (1 remaining)
+Status: Phase 06 in progress -- Plan 02 complete
+Last activity: 2026-02-16 -- Plan 06-02 complete: CPU pinning via core_affinity, HDR histogram latency instrumentation, zero-allocation test (349 tests passing)
 
-Progress: [█████████░] 95%
+Progress: [██████████] 97%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 18
-- Average duration: 8.0 min
-- Total execution time: 2.38 hours
+- Total plans completed: 19
+- Average duration: 8.1 min
+- Total execution time: 2.53 hours
 
 **By Phase:**
 
@@ -32,11 +32,11 @@ Progress: [█████████░] 95%
 | 03-market-maker | 3/3 | 26 min | 8.7 min |
 | 04-signals | 4/4 | 33 min | 8.3 min |
 | 05-avellaneda-stoikov | 3/3 | 21 min | 7.0 min |
-| 06-hardening | 1/3 | 11 min | 11.0 min |
+| 06-hardening | 2/3 | 20 min | 10.0 min |
 
 **Recent Trend:**
-- Last 5 plans: 05-01 (7 min), 05-03 (9 min), 05-02 (5 min), 06-01 (11 min)
-- Trend: SPSC thread separation took 11 min (4 tasks, 11 files) -- most complex single plan in Phase 6
+- Last 5 plans: 05-03 (9 min), 05-02 (5 min), 06-01 (11 min), 06-02 (9 min)
+- Trend: CPU pinning + latency histograms took 9 min (2 tasks, 8 files) -- efficient instrumentation plan
 
 *Updated after each plan completion*
 
@@ -129,6 +129,11 @@ Recent decisions affecting current work:
 - [06-01]: Feed extracts BBO/microprice/imbalances under brief lock then pushes via SPSC -- strategy thread never touches book mutex
 - [06-01]: Paper fill simulation uses trade_volume_since_last delta (not direct TradeBuffer access) to avoid mutex on strategy thread
 - [06-01]: KillSwitch::active_flag() exposes Arc<AtomicBool> -- only shared mutable state between threads
+- [06-02]: HDR histograms use new_with_bounds(1, 1_000_000_000, 3) -- 1ns to 1s, 3 significant figures for sub-microsecond precision
+- [06-02]: Latency report every 5s gated behind 100-event counter to avoid Instant::now() syscall overhead on every tick
+- [06-02]: alloc_counter as optional dep with count-alloc feature flag -- global allocator swap requires crate-level dependency, not dev-dep
+- [06-02]: Record values clamped with .max(1).min(1_000_000_000) instead of saturating_record to avoid panic paths
+- [06-02]: Risk check result captured before timestamp to ensure timing includes the full check even on rejection
 
 ### Pending Todos
 
@@ -143,5 +148,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-02-16
-Stopped at: Completed 06-01-PLAN.md (SPSC thread separation: rtrb lock-free ring buffers, dedicated strategy std::thread, 3 SPSC channels, 328 tests passing). Next: Plan 06-02 (CPU pinning)
+Stopped at: Completed 06-02-PLAN.md (CPU pinning, HDR histogram latency instrumentation, zero-allocation test: 349 tests passing). Next: Plan 06-03 (state persistence and crash recovery)
 Resume file: None
