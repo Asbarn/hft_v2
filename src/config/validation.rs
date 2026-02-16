@@ -189,6 +189,27 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
         config.signals.ewma_slow_lambda
     );
 
+    // Paper trading validation
+    ensure!(
+        config.paper.mode == "paper" || config.paper.mode == "live",
+        "paper.mode must be \"paper\" or \"live\", got \"{}\"",
+        config.paper.mode
+    );
+    ensure!(
+        config.paper.fill_probability >= 0.1 && config.paper.fill_probability <= 1.0,
+        "paper.fill_probability must be in [0.1, 1.0], got {}",
+        config.paper.fill_probability
+    );
+    ensure!(
+        config.paper.latency_ms <= 1000,
+        "paper.latency_ms must be in [0, 1000], got {}",
+        config.paper.latency_ms
+    );
+    ensure!(
+        !config.paper.trade_log_dir.is_empty(),
+        "paper.trade_log_dir must not be empty"
+    );
+
     Ok(())
 }
 
@@ -197,7 +218,7 @@ mod tests {
     use super::*;
     use crate::config::settings::{
         BookConfig, ExchangeConfig, ExecutionConfig, FeedConfig, LoggingConfig,
-        ObservabilityConfig, RiskConfig, SignalsConfig, StrategyConfig, SymbolConfig,
+        ObservabilityConfig, PaperConfig, RiskConfig, SignalsConfig, StrategyConfig, SymbolConfig,
     };
 
     fn valid_config() -> Config {
@@ -256,6 +277,12 @@ mod tests {
             signals: SignalsConfig {
                 ewma_fast_lambda: 0.86,
                 ewma_slow_lambda: 0.94,
+            },
+            paper: PaperConfig {
+                mode: "paper".to_string(),
+                fill_probability: 0.5,
+                latency_ms: 100,
+                trade_log_dir: "./data".to_string(),
             },
         }
     }

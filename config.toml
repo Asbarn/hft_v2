@@ -78,3 +78,13 @@ stats_interval_secs = 5
 ewma_fast_lambda = 0.86
 # EWMA slow volatility decay (smooth, ~17 sample warmup)
 ewma_slow_lambda = 0.94
+
+[paper]
+# Trading mode: "paper" for simulation, "live" for real orders
+mode = "paper"
+# Non-adverse fill probability (0.1-1.0, lower = more conservative)
+fill_probability = 0.5
+# Simulated round-trip latency (ms, models non-colocated API latency)
+latency_ms = 100
+# Directory for paper trading trade logs
+trade_log_dir = "./data"

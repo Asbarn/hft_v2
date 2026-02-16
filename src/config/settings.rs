@@ -15,6 +15,7 @@ pub struct Config {
     pub risk: RiskConfig,
     pub observability: ObservabilityConfig,
     pub signals: SignalsConfig,
+    pub paper: PaperConfig,
 }
 
 /// Strategy configuration for the quoting engine.
@@ -73,6 +74,19 @@ pub struct SignalsConfig {
     pub ewma_fast_lambda: f64,
     /// EWMA slow volatility decay factor (range: 0.5-0.99, default: 0.94)
     pub ewma_slow_lambda: f64,
+}
+
+/// Paper trading configuration.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PaperConfig {
+    /// Trading mode: "paper" or "live"
+    pub mode: String,
+    /// Non-adverse fill probability (0.1-1.0, default: 0.5)
+    pub fill_probability: f64,
+    /// Simulated round-trip latency in ms (0-1000, default: 100)
+    pub latency_ms: u64,
+    /// Trade log output directory
+    pub trade_log_dir: String,
 }
 
 /// Exchange connection settings.
