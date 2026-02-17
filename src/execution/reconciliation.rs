@@ -19,19 +19,21 @@ pub struct Reconciler {
     interval: Duration,
     internal_position: i64,
     consecutive_mismatches: u32,
+    lot_size: f64,
 }
 
 impl Reconciler {
     /// Create a new reconciler.
     ///
     /// `interval_secs` controls how often reconciliation actually queries the exchange.
-    pub fn new(interval_secs: u64) -> Self {
+    pub fn new(interval_secs: u64, lot_size: f64) -> Self {
         Self {
             // Set to past so first call always reconciles
             last_reconcile_time: Instant::now() - Duration::from_secs(interval_secs + 1),
             interval: Duration::from_secs(interval_secs),
             internal_position: 0,
             consecutive_mismatches: 0,
+            lot_size,
         }
     }
 
@@ -70,7 +72,7 @@ impl Reconciler {
         let positions = rest_client.get_positions(symbol).await?;
 
         // Parse exchange position
-        let exchange_position = parse_exchange_position(&positions, symbol);
+        let exchange_position = parse_exchange_position(&positions, symbol, self.lot_size);
 
         // Compare
         if self.internal_position != exchange_position {
@@ -128,17 +130,20 @@ impl Reconciler {
 /// Parse exchange position from API response.
 ///
 /// Returns signed position in lots: positive = long, negative = short, 0 = flat.
+/// Converts exchange size (raw units) to lots by dividing by `lot_size`.
 fn parse_exchange_position(
     positions: &[super::rest_client::PositionInfo],
     symbol: &str,
+    lot_size: f64,
 ) -> i64 {
     for pos in positions {
         if pos.symbol == symbol {
             let size: f64 = pos.size.parse().unwrap_or(0.0);
+            let lots = (size / lot_size).round() as i64;
             // Bybit: side="Buy" means long, side="Sell" means short, side="None" means flat
             return match pos.side.as_str() {
-                "Buy" => (size * 1000.0).round() as i64,
-                "Sell" => -((size * 1000.0).round() as i64),
+                "Buy" => lots,
+                "Sell" => -lots,
                 _ => 0,
             };
         }
@@ -153,7 +158,7 @@ mod tests {
 
     #[test]
     fn test_update_position_buy() {
-        let mut reconciler = Reconciler::new(30);
+        let mut reconciler = Reconciler::new(30, 0.001);
         assert_eq!(reconciler.position(), 0);
 
         reconciler.update_position(Side::Buy, Quantity::from_raw(100));
@@ -162,14 +167,14 @@ mod tests {
 
     #[test]
     fn test_update_position_sell() {
-        let mut reconciler = Reconciler::new(30);
+        let mut reconciler = Reconciler::new(30, 0.001);
         reconciler.update_position(Side::Sell, Quantity::from_raw(50));
         assert_eq!(reconciler.position(), -50);
     }
 
     #[test]
     fn test_update_position_net_flat() {
-        let mut reconciler = Reconciler::new(30);
+        let mut reconciler = Reconciler::new(30, 0.001);
         reconciler.update_position(Side::Buy, Quantity::from_raw(100));
         reconciler.update_position(Side::Sell, Quantity::from_raw(100));
         assert_eq!(reconciler.position(), 0);
@@ -177,7 +182,7 @@ mod tests {
 
     #[test]
     fn test_update_position_net_short() {
-        let mut reconciler = Reconciler::new(30);
+        let mut reconciler = Reconciler::new(30, 0.001);
         reconciler.update_position(Side::Buy, Quantity::from_raw(50));
         reconciler.update_position(Side::Sell, Quantity::from_raw(150));
         assert_eq!(reconciler.position(), -100);
@@ -194,8 +199,8 @@ mod tests {
             unrealised_pnl: "0.50".to_string(),
             leverage: "10".to_string(),
         }];
-        let result = parse_exchange_position(&positions, "BTCUSDT");
-        assert_eq!(result, 100); // 0.100 * 1000 = 100 lots
+        let result = parse_exchange_position(&positions, "BTCUSDT", 0.001);
+        assert_eq!(result, 100); // 0.100 / 0.001 = 100 lots
     }
 
     #[test]
@@ -209,8 +214,8 @@ mod tests {
             unrealised_pnl: "-1.00".to_string(),
             leverage: "10".to_string(),
         }];
-        let result = parse_exchange_position(&positions, "BTCUSDT");
-        assert_eq!(result, -50); // -0.050 * 1000 = -50 lots
+        let result = parse_exchange_position(&positions, "BTCUSDT", 0.001);
+        assert_eq!(result, -50); // 0.050 / 0.001 = 50 lots
     }
 
     #[test]
@@ -224,7 +229,7 @@ mod tests {
             unrealised_pnl: "0".to_string(),
             leverage: "10".to_string(),
         }];
-        let result = parse_exchange_position(&positions, "BTCUSDT");
+        let result = parse_exchange_position(&positions, "BTCUSDT", 0.001);
         assert_eq!(result, 0);
     }
 
@@ -239,20 +244,36 @@ mod tests {
             unrealised_pnl: "0.00".to_string(),
             leverage: "10".to_string(),
         }];
-        let result = parse_exchange_position(&positions, "BTCUSDT");
+        let result = parse_exchange_position(&positions, "BTCUSDT", 0.001);
         assert_eq!(result, 0); // Different symbol = flat for our symbol
     }
 
     #[test]
     fn test_parse_exchange_position_empty() {
         let positions: Vec<PositionInfo> = vec![];
-        let result = parse_exchange_position(&positions, "BTCUSDT");
+        let result = parse_exchange_position(&positions, "BTCUSDT", 0.001);
         assert_eq!(result, 0);
     }
 
     #[test]
+    fn test_parse_exchange_position_1000pepe() {
+        // 1000PEPEUSDT: lot_size=100, exchange returns raw units
+        let positions = vec![PositionInfo {
+            symbol: "1000PEPEUSDT".to_string(),
+            side: "Buy".to_string(),
+            size: "1500".to_string(),
+            avg_price: "0.00444".to_string(),
+            position_value: "6.66".to_string(),
+            unrealised_pnl: "0.01".to_string(),
+            leverage: "10".to_string(),
+        }];
+        let result = parse_exchange_position(&positions, "1000PEPEUSDT", 100.0);
+        assert_eq!(result, 15); // 1500 / 100 = 15 lots
+    }
+
+    #[test]
     fn test_reset_position() {
-        let mut reconciler = Reconciler::new(30);
+        let mut reconciler = Reconciler::new(30, 0.001);
         reconciler.update_position(Side::Buy, Quantity::from_raw(100));
         assert_eq!(reconciler.position(), 100);
 

@@ -12,6 +12,9 @@ use super::rest_client::{
     AmendOrderRequest, BybitRestClient, CancelOrderRequest, PlaceOrderRequest,
 };
 
+/// Maximum number of completed orders to retain in memory.
+const MAX_COMPLETED_ORDERS: usize = 10_000;
+
 /// Execution engine managing order lifecycle, rate limiting, and self-match prevention.
 ///
 /// Translates order intents into concrete exchange orders via the REST client.
@@ -165,7 +168,7 @@ impl ExecutionEngine {
                     "Order rejected"
                 );
 
-                self.completed_orders.push(order);
+                self.push_completed(order);
                 Err(anyhow!("Order rejected: {}", e))
             }
         }
@@ -210,7 +213,7 @@ impl ExecutionEngine {
                     "Order cancelled"
                 );
 
-                self.completed_orders.push(order);
+                self.push_completed(order);
                 Ok(())
             }
             Err(e) => {
@@ -315,6 +318,16 @@ impl ExecutionEngine {
     /// Number of completed orders in history.
     pub fn completed_order_count(&self) -> usize {
         self.completed_orders.len()
+    }
+
+    /// Push a completed order, pruning old entries if the buffer is full.
+    fn push_completed(&mut self, order: Order) {
+        if self.completed_orders.len() >= MAX_COMPLETED_ORDERS {
+            // Drop the oldest half to amortize the cost of draining
+            let drain_count = MAX_COMPLETED_ORDERS / 2;
+            self.completed_orders.drain(..drain_count);
+        }
+        self.completed_orders.push(order);
     }
 }
 
