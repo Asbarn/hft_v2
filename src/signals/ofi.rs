@@ -61,6 +61,11 @@ impl OfiEstimator {
     /// Update with current BBO observation.
     /// Returns (raw_ofi, log_ofi) accumulated over the rolling window,
     /// or None if this is the first observation.
+    ///
+    /// Only accumulates a new OFI sample when the BBO has actually changed
+    /// (price or quantity on either side). This prevents dilution of the signal
+    /// when called at high frequency (e.g., 100ms) on instruments where the BBO
+    /// doesn't update every tick.
     pub fn update(
         &mut self,
         bid_price: i64,
@@ -75,6 +80,12 @@ impl OfiEstimator {
             self.prev_ask_qty,
         ) {
             (Some(pb), Some(pq_b), Some(pa), Some(pq_a)) => {
+                // Skip if BBO is completely unchanged -- no new information
+                if bid_price == pb && bid_qty == pq_b && ask_price == pa && ask_qty == pq_a {
+                    // Return the current accumulated sum without pushing zeros
+                    return Some((self.raw_sum, self.log_sum));
+                }
+
                 // Compute single-tick raw OFI
                 let delta_bid = Self::compute_delta_bid(pb, pq_b, bid_price, bid_qty);
                 let delta_ask = Self::compute_delta_ask(pa, pq_a, ask_price, ask_qty);

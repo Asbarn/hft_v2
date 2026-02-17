@@ -510,9 +510,9 @@ mod tests {
         let config = Config::load("config.toml");
         assert!(config.is_ok(), "Failed to load config.toml: {:?}", config.err());
         let config = config.unwrap();
-        assert_eq!(config.symbol.name, "BTCUSDT");
-        assert!((config.symbol.tick_size - 0.10).abs() < f64::EPSILON);
-        assert!((config.symbol.lot_size - 0.001).abs() < f64::EPSILON);
+        assert_eq!(config.symbol.name, "1000PEPEUSDT");
+        assert!((config.symbol.tick_size - 0.0000010).abs() < 1e-12);
+        assert!((config.symbol.lot_size - 100.0).abs() < f64::EPSILON);
         assert_eq!(config.execution.reconciliation_interval_secs, 30);
         assert_eq!(config.execution.create_rate_limit, 10);
         assert_eq!(config.book.stale_threshold_secs, 5);
@@ -521,18 +521,18 @@ mod tests {
         assert_eq!(config.feed.raw_log_dir, "./data");
         assert_eq!(config.feed.metrics_log_interval_secs, 5);
         // Strategy section
-        assert_eq!(config.strategy.strategy_type, "fixed_spread");
+        assert_eq!(config.strategy.strategy_type, "avellaneda_stoikov");
         assert_eq!(config.strategy.half_spread_ticks, 5);
-        assert_eq!(config.strategy.min_spread_ticks, 3);
-        assert_eq!(config.strategy.order_qty_lots, 1);
-        assert_eq!(config.strategy.max_position_lots, 100);
+        assert_eq!(config.strategy.min_spread_ticks, 6);
+        assert_eq!(config.strategy.order_qty_lots, 100);
+        assert_eq!(config.strategy.max_position_lots, 500);
         assert!((config.strategy.skew_factor - 0.5).abs() < f64::EPSILON);
         assert_eq!(config.strategy.tick_interval_ms, 100);
         // Risk section
-        assert_eq!(config.risk.aggregate_max_position_lots, 100);
-        assert_eq!(config.risk.max_daily_loss_ticks, 10000);
-        assert_eq!(config.risk.max_order_size_lots, 10);
-        assert_eq!(config.risk.max_price_deviation_ticks, 100);
+        assert_eq!(config.risk.aggregate_max_position_lots, 500);
+        assert_eq!(config.risk.max_daily_loss_ticks, 200000);
+        assert_eq!(config.risk.max_order_size_lots, 200);
+        assert_eq!(config.risk.max_price_deviation_ticks, 200);
         assert_eq!(config.risk.price_velocity_window, 50);
         assert!((config.risk.price_velocity_sigma - 5.0).abs() < f64::EPSILON);
         // Observability section
@@ -808,6 +808,7 @@ mod tests {
             flatten_factor: 5.0,
             kappa_update_interval_secs: 30,
             kappa_min: 0.5,
+            toxicity_spread_factor: 0.0,
         });
         config
     }

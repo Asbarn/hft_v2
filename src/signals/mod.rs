@@ -1,3 +1,4 @@
+pub mod adverse_selection;
 pub mod ofi;
 pub mod volatility;
 pub mod book_imbalance;
@@ -35,6 +36,10 @@ pub struct BookSignals {
     pub next_funding_time: Option<u64>,
     /// Whether all signal estimators are warm (safe to trade on)
     pub all_warm: bool,
+    /// Adverse selection toxicity score in [0.0, 1.0].
+    /// 0.0 = no adverse fills detected (or warmup), 1.0 = all fills adversely selected.
+    /// Set by the hot-path after signal computation (not by SignalEngine).
+    pub toxicity: f64,
 }
 
 /// Coordinates all signal estimators and produces BookSignals per tick.
@@ -112,6 +117,7 @@ impl SignalEngine {
             funding_rate: self.funding.funding_rate(),
             next_funding_time: self.funding.next_funding_time(),
             all_warm,
+            toxicity: 0.0,
         })
     }
 
@@ -161,6 +167,7 @@ impl SignalEngine {
             funding_rate: self.funding.funding_rate(),
             next_funding_time: self.funding.next_funding_time(),
             all_warm,
+            toxicity: 0.0,
         }
     }
 }

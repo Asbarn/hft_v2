@@ -275,8 +275,16 @@ impl AvellanedaStoikovState {
         // 7. OFI skew: shift reservation price by OFI signal
         let reservation = reservation + as_cfg.ofi_skew_factor * signals.log_ofi;
 
-        // 8. Optimal spread
-        let spread = Self::optimal_spread(gamma, sigma, tau, kappa);
+        // 8. Optimal spread (clamped to max_spread_ticks to prevent absurdly wide quotes)
+        let spread = Self::optimal_spread(gamma, sigma, tau, kappa)
+            .min(as_cfg.max_spread_ticks);
+
+        // 8b. Widen spread when adverse selection is detected
+        let spread = if as_cfg.toxicity_spread_factor > 0.0 && signals.toxicity > 0.0 {
+            spread * (1.0 + signals.toxicity * as_cfg.toxicity_spread_factor)
+        } else {
+            spread
+        };
 
         // 9. Compute bid/ask from reservation price and half-spread
         let half_spread = spread / 2.0;
@@ -349,6 +357,7 @@ mod tests {
             flatten_factor: 5.0,
             kappa_update_interval_secs: 30,
             kappa_min: 0.5,
+            toxicity_spread_factor: 0.0,
         }
     }
 
@@ -378,6 +387,7 @@ mod tests {
             funding_rate: None,
             next_funding_time: None,
             all_warm: true,
+            toxicity: 0.0,
         }
     }
 

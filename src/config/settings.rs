@@ -75,6 +75,11 @@ pub struct AsConfig {
     pub kappa_update_interval_secs: u64,
     /// Minimum kappa floor (fallback when derivation fails).
     pub kappa_min: f64,
+    /// Spread widening factor for adverse selection toxicity.
+    /// Effective spread = spread * (1 + toxicity * toxicity_spread_factor).
+    /// 0 = disabled, 1.0 = at 100% toxicity spread doubles. Default 0.
+    #[serde(default)]
+    pub toxicity_spread_factor: f64,
 }
 
 /// Risk management configuration.

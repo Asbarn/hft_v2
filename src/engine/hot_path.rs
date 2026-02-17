@@ -137,6 +137,7 @@ use crate::paper::PaperExecutionEngine;
 use crate::risk::kill_switch::KillSwitch;
 use crate::risk::margin_monitor::{MarginAction, MarginMonitor};
 use crate::risk::pre_trade::RiskManager;
+use crate::signals::adverse_selection::AdverseSelectionDetector;
 use crate::signals::SignalEngine;
 use crate::strategy::{AvellanedaStoikovState, FixedSpreadState, QuoteIntent, Strategy};
 
@@ -187,6 +188,9 @@ pub fn strategy_hot_loop(
 
     // Initialize signal engine
     let mut signal_engine = SignalEngine::new(&config.signals);
+
+    // Initialize adverse selection detector
+    let mut adverse_detector = AdverseSelectionDetector::new();
 
     // Initialize strategy based on config
     let mut strategy = match config.strategy.strategy_type.as_str() {
@@ -280,6 +284,7 @@ pub fn strategy_hot_loop(
 
     // Tracking state
     let mut last_mid_price: Option<Price> = None;
+    let mut last_mid_ticks: i64 = 0; // for adverse selection detector
     let mut last_spread_ticks: i64 = 0;
     let mut last_signals: Option<crate::signals::BookSignals> = None;
     let mut last_intent: Option<QuoteIntent> = None;
@@ -345,6 +350,8 @@ pub fn strategy_hot_loop(
                     if pnl_delta != 0 {
                         risk_manager.record_fill_pnl(pnl_delta);
                     }
+                    // Record fill for adverse selection tracking
+                    adverse_detector.on_fill(fb_event.fill_side, last_mid_ticks);
                     if let Err(e) = guard.state.save(&state_dir) {
                         tracing::error!(error = %e, "[hot] Failed to persist state on fill");
                     }
@@ -426,6 +433,8 @@ pub fn strategy_hot_loop(
                 if pnl_delta != 0 {
                     risk_manager.record_fill_pnl(pnl_delta);
                 }
+                // Record fill for adverse selection tracking
+                adverse_detector.on_fill(event.fill_side, last_mid_ticks);
                 if let Err(e) = guard.state.save(&state_dir) {
                     tracing::error!(error = %e, "[hot] Failed to persist state on fill (feed path)");
                 }
@@ -448,8 +457,11 @@ pub fn strategy_hot_loop(
                 let event_age_ns = now_ns.saturating_sub(event.timestamp_ns);
                 histograms.record_io_to_strategy(event_age_ns.max(1));
 
+                // Track mid-price for adverse selection detector
+                last_mid_ticks = event.mid_ticks;
+
                 // a. Update signal engine from pre-extracted data
-                let signals = signal_engine.update_from_data(
+                let mut signals = signal_engine.update_from_data(
                     event.microprice,
                     event.mid_ticks,
                     event.bid_price_ticks,
@@ -461,6 +473,9 @@ pub fn strategy_hot_loop(
                     current_funding_rate,
                     current_next_funding_time,
                 );
+
+                // a2. Update adverse selection detector and inject toxicity into signals
+                signals.toxicity = adverse_detector.on_book_update(event.mid_ticks);
 
                 // Timestamp: signal computation done
                 let signal_done = std::time::Instant::now();

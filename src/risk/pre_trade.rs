@@ -252,9 +252,9 @@ impl PriceVelocityMonitor {
 /// Enforces all risk requirements in priority order:
 /// 1. Kill switch check (RISK-05, RISK-06)
 /// 1.5. Margin monitoring (RISK-11)
-/// 2. Stale data detection (RISK-08)
-/// 3. Price velocity circuit breaker (RISK-10)
-/// 4. Daily loss limit (RISK-03)
+/// 2. Stale data detection (RISK-08) -- recoverable: rejects while stale, resumes when fresh
+/// 3. Price velocity circuit breaker (RISK-10) -- recoverable: 30s cooldown then resumes
+/// 4. Daily loss limit (RISK-03) -- permanent: triggers kill switch
 /// 5. Per-strategy position limits (RISK-01)
 /// 6. Aggregate position limits (RISK-02)
 /// 7. Fat-finger size guard (RISK-04)
@@ -286,6 +286,11 @@ pub struct RiskManager {
     margin_im_rate: f64,
     /// UTC day number when daily P&L was last reset (days since Unix epoch).
     last_reset_day: u64,
+    /// Price velocity cooldown: timestamp (ms since epoch) when cooldown expires.
+    /// While active, quotes are rejected but no kill switch is triggered.
+    velocity_cooldown_until_ms: u64,
+    /// Consecutive stale data rejections (for logging throttle).
+    stale_reject_count: u64,
 }
 
 /// Return current UTC day number (days since Unix epoch).
@@ -326,6 +331,8 @@ impl RiskManager {
             margin_action: MarginAction::Normal,
             margin_im_rate: 0.0,
             last_reset_day: current_utc_day(),
+            velocity_cooldown_until_ms: 0,
+            stale_reject_count: 0,
         }
     }
 
@@ -384,21 +391,53 @@ impl RiskManager {
             MarginAction::Normal => {}
         }
 
-        // 2. Stale data detection (RISK-08)
+        // 2. Stale data detection (RISK-08) -- recoverable: reject while stale, auto-resume
         if feed_stale {
-            self.kill_switch
-                .trigger("Stale data detected");
+            self.stale_reject_count += 1;
+            // Log every 10th rejection to avoid log spam
+            if self.stale_reject_count <= 1 || self.stale_reject_count % 10 == 0 {
+                tracing::warn!(
+                    elapsed_secs = self.stale_threshold_secs,
+                    reject_count = self.stale_reject_count,
+                    "Stale data: rejecting quotes (will auto-resume when feed recovers)"
+                );
+            }
             return Err(RiskRejection::StaleData {
                 elapsed_secs: self.stale_threshold_secs,
             });
+        } else if self.stale_reject_count > 0 {
+            tracing::info!(
+                reject_count = self.stale_reject_count,
+                "Feed recovered from stale state, resuming quoting"
+            );
+            self.stale_reject_count = 0;
         }
 
-        // 3. Price velocity circuit breaker (RISK-10)
+        // 3. Price velocity circuit breaker (RISK-10) -- recoverable: 30s cooldown
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+
+        if self.velocity_cooldown_until_ms > now_ms {
+            // Still in cooldown from a previous velocity breach
+            return Err(RiskRejection::PriceVelocityBreach {
+                move_ticks: self.velocity_monitor.last_move_ticks(),
+                sigma: self.velocity_monitor.current_sigma(),
+                threshold: self.velocity_monitor.sigma_threshold,
+            });
+        }
+
         if self.velocity_monitor.update(mid_price.as_ticks()) {
             let move_ticks = self.velocity_monitor.last_move_ticks();
             let sigma = self.velocity_monitor.current_sigma();
-            self.kill_switch
-                .trigger("Price velocity breach");
+            // Set 30-second cooldown instead of permanent kill switch
+            self.velocity_cooldown_until_ms = now_ms + 30_000;
+            tracing::warn!(
+                move_ticks = move_ticks,
+                sigma = format!("{:.2}", sigma),
+                "Price velocity breach: entering 30s cooldown (will auto-resume)"
+            );
             return Err(RiskRejection::PriceVelocityBreach {
                 move_ticks,
                 sigma,
@@ -406,7 +445,7 @@ impl RiskManager {
             });
         }
 
-        // 4. Daily loss limit (RISK-03)
+        // 4. Daily loss limit (RISK-03) -- permanent: triggers kill switch
         if self.daily_pnl_ticks < -self.max_daily_loss_ticks {
             self.kill_switch
                 .trigger("Daily loss limit exceeded");
@@ -638,7 +677,7 @@ mod tests {
     }
 
     #[test]
-    fn test_stale_data_triggers_kill_switch() {
+    fn test_stale_data_rejects_but_no_kill_switch() {
         let (mut rm, ks) = make_risk_manager();
         let intent = normal_intent();
         let mid = Price::from_ticks(100000);
@@ -647,9 +686,12 @@ mod tests {
         let result = rm.check_quote(&intent, mid, 0, true);
         assert!(matches!(result, Err(RiskRejection::StaleData { .. })));
 
-        // Kill switch should now be active
-        assert!(ks.is_active());
-        assert_eq!(ks.reason(), Some("Stale data detected".to_string()));
+        // Kill switch should NOT be active (stale data is now recoverable)
+        assert!(!ks.is_active());
+
+        // When feed recovers (stale=false), quotes should pass again
+        let result = rm.check_quote(&intent, mid, 0, false);
+        assert!(result.is_ok());
     }
 
     #[test]

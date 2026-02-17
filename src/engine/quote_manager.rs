@@ -255,7 +255,7 @@ impl QuoteManager {
         };
 
         match engine
-            .submit_order(side, Some(price), qty, Urgency::Normal, best_bid, best_ask, false)
+            .submit_order(side, Some(price), qty, Urgency::Passive, best_bid, best_ask, false)
             .await
         {
             Ok(order_link_id) => {

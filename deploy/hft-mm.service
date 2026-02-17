@@ -1,0 +1,25 @@
+[Unit]
+Description=HFT Market Maker (Bybit)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ec2-user
+WorkingDirectory=/home/ec2-user/hft_v2
+EnvironmentFile=/home/ec2-user/hft_v2/.env
+ExecStart=/home/ec2-user/hft_v2/target/release/hft_v2
+Restart=always
+RestartSec=5
+# Give the process 10s to shut down gracefully (cancel orders via DCP)
+TimeoutStopSec=10
+# Limit restart bursts: if it crashes 5 times in 60s, stop trying
+StartLimitIntervalSec=60
+StartLimitBurst=5
+# Log to journald (view with: journalctl -u hft-mm -f)
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=hft-mm
+
+[Install]
+WantedBy=multi-user.target
