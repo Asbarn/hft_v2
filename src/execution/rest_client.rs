@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Result};
 use hmac::{Hmac, Mac};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::Sha256;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -230,6 +230,55 @@ impl BybitRestClient {
         }
     }
 
+    /// Two-phase API response parsing: checks retCode/retMsg first, then
+    /// deserializes the typed result. Prevents deserialization failures when
+    /// Bybit returns errors with empty result objects (`{}`).
+    async fn parse_response<T: DeserializeOwned>(
+        resp: reqwest::Response,
+        method: &str,
+    ) -> Result<T> {
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| anyhow!("{}: failed to read response body: {}", method, e))?;
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ErrorCheck {
+            ret_code: i32,
+            ret_msg: String,
+        }
+
+        let check: ErrorCheck = serde_json::from_str(&text).map_err(|e| {
+            anyhow!(
+                "{}: malformed response: {} (body: {})",
+                method,
+                e,
+                &text[..text.len().min(200)]
+            )
+        })?;
+
+        if check.ret_code != 0 {
+            return Err(anyhow!(
+                "{} failed: retCode={}, retMsg={}",
+                method,
+                check.ret_code,
+                check.ret_msg
+            ));
+        }
+
+        let full: ApiResponse<T> = serde_json::from_str(&text).map_err(|e| {
+            anyhow!(
+                "{}: result parse error: {} (body: {})",
+                method,
+                e,
+                &text[..text.len().min(200)]
+            )
+        })?;
+
+        Ok(full.result)
+    }
+
     /// Compute HMAC-SHA256 signature for a Bybit V5 API request.
     ///
     /// Signing string format: `{timestamp_ms}{api_key}{recv_window}{payload}`
@@ -266,15 +315,7 @@ impl BybitRestClient {
             .send()
             .await?;
 
-        let response: ApiResponse<PlaceOrderResponse> = resp.json().await?;
-        if response.ret_code != 0 {
-            return Err(anyhow!(
-                "place_order failed: retCode={}, retMsg={}",
-                response.ret_code,
-                response.ret_msg
-            ));
-        }
-        Ok(response.result)
+        Self::parse_response(resp, "place_order").await
     }
 
     /// Amend an existing order via POST /v5/order/amend.
@@ -298,15 +339,7 @@ impl BybitRestClient {
             .send()
             .await?;
 
-        let response: ApiResponse<AmendOrderResponse> = resp.json().await?;
-        if response.ret_code != 0 {
-            return Err(anyhow!(
-                "amend_order failed: retCode={}, retMsg={}",
-                response.ret_code,
-                response.ret_msg
-            ));
-        }
-        Ok(response.result)
+        Self::parse_response(resp, "amend_order").await
     }
 
     /// Cancel an order via POST /v5/order/cancel.
@@ -330,15 +363,7 @@ impl BybitRestClient {
             .send()
             .await?;
 
-        let response: ApiResponse<CancelOrderResponse> = resp.json().await?;
-        if response.ret_code != 0 {
-            return Err(anyhow!(
-                "cancel_order failed: retCode={}, retMsg={}",
-                response.ret_code,
-                response.ret_msg
-            ));
-        }
-        Ok(response.result)
+        Self::parse_response(resp, "cancel_order").await
     }
 
     /// Get positions for a symbol via GET /v5/position/list.
@@ -357,15 +382,9 @@ impl BybitRestClient {
             .send()
             .await?;
 
-        let response: ApiResponse<PositionListResult> = resp.json().await?;
-        if response.ret_code != 0 {
-            return Err(anyhow!(
-                "get_positions failed: retCode={}, retMsg={}",
-                response.ret_code,
-                response.ret_msg
-            ));
-        }
-        Ok(response.result.list)
+        let result: PositionListResult =
+            Self::parse_response(resp, "get_positions").await?;
+        Ok(result.list)
     }
 
     /// Get open orders for a symbol via GET /v5/order/realtime.
@@ -384,60 +403,117 @@ impl BybitRestClient {
             .send()
             .await?;
 
-        let response: ApiResponse<OpenOrderListResult> = resp.json().await?;
-        if response.ret_code != 0 {
-            return Err(anyhow!(
-                "get_open_orders failed: retCode={}, retMsg={}",
-                response.ret_code,
-                response.ret_msg
-            ));
-        }
-        Ok(response.result.list)
+        let result: OpenOrderListResult =
+            Self::parse_response(resp, "get_open_orders").await?;
+        Ok(result.list)
     }
 
     /// Cancel all open orders for a symbol via POST /v5/order/cancel-all.
     ///
     /// Cancels up to 500 orders atomically in a single API call.
     /// Critical for kill switch: ensures all resting orders are pulled immediately.
+    /// Retries up to 3 times with exponential backoff on transient failures.
     pub async fn cancel_all_orders(&self, symbol: &str) -> Result<()> {
-        let request = CancelAllRequest {
-            category: "linear",
-            symbol: Some(symbol.to_string()),
-            settle_coin: None,
-        };
+        let mut last_err = None;
 
-        let timestamp = crate::feed::clock::server_time_ms();
-        let body = serde_json::to_string(&request)?;
-        let signature = self.sign(timestamp, &body);
+        for attempt in 0..3u32 {
+            if attempt > 0 {
+                let delay_ms = 100 * (1 << (attempt - 1)); // 100ms, 200ms
+                tokio::time::sleep(std::time::Duration::from_millis(delay_ms as u64)).await;
+                tracing::warn!(
+                    attempt = attempt + 1,
+                    delay_ms = delay_ms,
+                    "Retrying cancel_all_orders"
+                );
+            }
 
-        let resp = self
-            .client
-            .post(format!("{}/v5/order/cancel-all", self.base_url))
-            .header("X-BAPI-API-KEY", &self.api_key)
-            .header("X-BAPI-TIMESTAMP", timestamp.to_string())
-            .header("X-BAPI-SIGN", &signature)
-            .header("X-BAPI-RECV-WINDOW", self.recv_window.to_string())
-            .header("Content-Type", "application/json")
-            .body(body)
-            .send()
-            .await?;
+            let request = CancelAllRequest {
+                category: "linear",
+                symbol: Some(symbol.to_string()),
+                settle_coin: None,
+            };
 
-        let response: ApiResponse<CancelAllResponse> = resp.json().await?;
-        if response.ret_code != 0 {
-            return Err(anyhow!(
-                "cancel_all_orders failed: retCode={}, retMsg={}",
-                response.ret_code,
-                response.ret_msg
-            ));
+            let timestamp = crate::feed::clock::server_time_ms();
+            let body = match serde_json::to_string(&request) {
+                Ok(b) => b,
+                Err(e) => return Err(e.into()),
+            };
+            let signature = self.sign(timestamp, &body);
+
+            let resp = match self
+                .client
+                .post(format!("{}/v5/order/cancel-all", self.base_url))
+                .header("X-BAPI-API-KEY", &self.api_key)
+                .header("X-BAPI-TIMESTAMP", timestamp.to_string())
+                .header("X-BAPI-SIGN", &signature)
+                .header("X-BAPI-RECV-WINDOW", self.recv_window.to_string())
+                .header("Content-Type", "application/json")
+                .body(body)
+                .send()
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    last_err = Some(anyhow!("cancel_all_orders network error: {}", e));
+                    continue;
+                }
+            };
+
+            let text = match resp.text().await {
+                Ok(t) => t,
+                Err(e) => {
+                    last_err = Some(anyhow!("cancel_all_orders read error: {}", e));
+                    continue;
+                }
+            };
+
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct ErrorCheck {
+                ret_code: i32,
+                ret_msg: String,
+            }
+
+            let check: ErrorCheck = match serde_json::from_str(&text) {
+                Ok(c) => c,
+                Err(e) => {
+                    last_err = Some(anyhow!(
+                        "cancel_all_orders parse error: {} (body: {})",
+                        e,
+                        &text[..text.len().min(200)]
+                    ));
+                    continue;
+                }
+            };
+
+            if check.ret_code != 0 {
+                // "Order does not exist" -- nothing to cancel, treat as success
+                if check.ret_code == 110001 {
+                    return Ok(());
+                }
+                last_err = Some(anyhow!(
+                    "cancel_all_orders failed: retCode={}, retMsg={}",
+                    check.ret_code,
+                    check.ret_msg
+                ));
+                continue;
+            }
+
+            let cancelled_count =
+                serde_json::from_str::<ApiResponse<CancelAllResponse>>(&text)
+                    .map(|r| r.result.list.len())
+                    .unwrap_or(0);
+
+            tracing::info!(
+                symbol = symbol,
+                cancelled_count = cancelled_count,
+                "All orders cancelled for {}", symbol
+            );
+
+            return Ok(());
         }
 
-        tracing::info!(
-            symbol = symbol,
-            cancelled_count = response.result.list.len(),
-            "All orders cancelled for {}", symbol
-        );
-
-        Ok(())
+        Err(last_err.unwrap_or_else(|| anyhow!("cancel_all_orders failed after 3 attempts")))
     }
 
     /// Configure Bybit Disconnect Cancel All (DCP).
@@ -467,14 +543,7 @@ impl BybitRestClient {
             .send()
             .await?;
 
-        let response: ApiResponse<DcpResponse> = resp.json().await?;
-        if response.ret_code != 0 {
-            return Err(anyhow!(
-                "set_dcp failed: retCode={}, retMsg={}",
-                response.ret_code,
-                response.ret_msg
-            ));
-        }
+        Self::parse_response::<DcpResponse>(resp, "set_dcp").await?;
 
         tracing::info!(
             time_window = time_window,
@@ -504,17 +573,10 @@ impl BybitRestClient {
             .send()
             .await?;
 
-        let response: ApiResponse<WalletBalanceResult> = resp.json().await?;
-        if response.ret_code != 0 {
-            return Err(anyhow!(
-                "get_wallet_balance failed: retCode={}, retMsg={}",
-                response.ret_code,
-                response.ret_msg
-            ));
-        }
+        let result: WalletBalanceResult =
+            Self::parse_response(resp, "get_wallet_balance").await?;
 
-        let account = response
-            .result
+        let account = result
             .list
             .first()
             .ok_or_else(|| anyhow!("get_wallet_balance: empty account list"))?;
