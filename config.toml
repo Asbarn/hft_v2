@@ -13,10 +13,10 @@ recv_window_ms = 5000
 dcp_window_secs = 10
 
 [symbol]
-name = "BTCUSDT"
-# BTCUSDT tick_size is 0.10 (verified via Bybit GET /v5/market/instruments-info on 2026-02-15)
-tick_size = 0.10
-lot_size = 0.001
+name = "1000PEPEUSDT"
+# 1000PEPEUSDT tick_size=0.0000010, qtyStep=100 (Bybit /v5/market/instruments-info, 2026-02-17)
+tick_size = 0.0000010
+lot_size = 100
 
 [logging]
 # RUST_LOG-style filter directive
@@ -49,34 +49,38 @@ amend_rate_limit = 10
 cancel_rate_limit = 20
 
 [strategy]
-strategy_type = "fixed_spread"
+strategy_type = "avellaneda_stoikov"
 half_spread_ticks = 5
-min_spread_ticks = 3
-order_qty_lots = 1
+min_spread_ticks = 6
+# 10 lots * 100 units * ~$0.00444 = ~$4.44 notional
+order_qty_lots = 10
 max_position_lots = 100
+# Bybit maker fee = 0.02% = 2 bps; fee-aware floor = ceil(2 * 2/10000 * mid_ticks)
+maker_fee_bps = 2.0
 skew_factor = 0.5
 tick_interval_ms = 100
 
 # --- Avellaneda-Stoikov strategy (uncomment and set strategy_type = "avellaneda_stoikov") ---
-# [strategy.avellaneda_stoikov]
-# gamma_base = 0.05
-# max_spread_ticks = 20
-# ofi_skew_factor = 0.1
-# session_duration_hours = 8
-# flatten_threshold = 0.05
-# flatten_factor = 5.0
-# kappa_update_interval_secs = 30
-# kappa_min = 0.5
+ [strategy.avellaneda_stoikov]
+ gamma_base = 0.3
+ max_spread_ticks = 20
+ ofi_skew_factor = 0.5
+ session_duration_hours = 24
+ flatten_threshold = 0.03
+ flatten_factor = 3.0
+ kappa_update_interval_secs = 30
+ kappa_min = 0.5
 
 [risk]
 # Cross-strategy aggregate max position (lots)
 aggregate_max_position_lots = 100
-# Max daily loss in ticks (tracked as integer to avoid f64 drift; convert to USD for display)
-max_daily_loss_ticks = 10000
+# Max daily loss in ticks (1 pnl_tick = tick_size * lot_size = $0.000001 * 100 = $0.0001)
+# 30000 ticks = $3 max daily loss (tightened while tuning)
+max_daily_loss_ticks = 30000
 # Fat-finger guard: max single order size (lots)
-max_order_size_lots = 10
+max_order_size_lots = 30
 # Fat-finger guard: max price deviation from mid (ticks)
-max_price_deviation_ticks = 100
+max_price_deviation_ticks = 200
 # Price velocity circuit breaker: sample window size
 price_velocity_window = 50
 # Price velocity circuit breaker: sigma threshold
@@ -117,7 +121,7 @@ heartbeat_secs = 30
 
 [paper]
 # Trading mode: "paper" for simulation, "live" for real orders
-mode = "paper"
+mode = "live"
 # Non-adverse fill probability (0.1-1.0, lower = more conservative)
 fill_probability = 0.5
 # Simulated round-trip latency (ms, models non-colocated API latency)

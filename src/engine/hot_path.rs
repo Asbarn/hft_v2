@@ -959,6 +959,7 @@ mod tests {
             strategy_type: "fixed_spread".to_string(),
             half_spread_ticks: 5,
             min_spread_ticks: 3,
+            maker_fee_bps: 0.0,
             order_qty_lots: 1,
             max_position_lots: 100,
             skew_factor: 0.5,

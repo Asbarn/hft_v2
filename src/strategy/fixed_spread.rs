@@ -2,6 +2,7 @@ use crate::book::metrics::BookMetrics;
 use crate::config::settings::StrategyConfig;
 use crate::core::types::{Price, Quantity};
 
+use super::avellaneda_stoikov::fee_floor_ticks;
 use super::quote_intent::QuoteIntent;
 
 /// State for the fixed-spread quoting strategy.
@@ -55,20 +56,24 @@ impl FixedSpreadState {
             (-(ratio * config.skew_factor * config.half_spread_ticks as f64)).round() as i64
         };
 
-        // Base offset: at least half_spread_ticks, but also at least min_spread_ticks/2
+        // Fee-aware spread floor: max of config floor and round-trip fee cost
+        let fee_floor = fee_floor_ticks(config.maker_fee_bps, mid_price);
+        let spread_floor = config.min_spread_ticks.max(fee_floor);
+
+        // Base offset: at least half_spread_ticks, but also at least spread_floor/2
         let base_offset = config
             .half_spread_ticks
-            .max(config.min_spread_ticks / 2);
+            .max(spread_floor / 2);
 
         // Apply skew to each side
         let mut bid_offset = base_offset - skew_ticks;
         let mut ask_offset = base_offset + skew_ticks;
 
-        // Ensure effective spread (bid_offset + ask_offset) >= min_spread_ticks (MM-07).
+        // Ensure effective spread (bid_offset + ask_offset) >= spread_floor (MM-07).
         let effective_spread = bid_offset + ask_offset;
-        if effective_spread < config.min_spread_ticks {
+        if effective_spread < spread_floor {
             // Scale both offsets proportionally to meet the floor.
-            let deficit = config.min_spread_ticks - effective_spread;
+            let deficit = spread_floor - effective_spread;
             // Add half the deficit to each side (rounding extra tick to bid side)
             bid_offset += (deficit + 1) / 2;
             ask_offset += deficit / 2;
@@ -133,6 +138,7 @@ mod tests {
             order_qty_lots: 1,
             max_position_lots: 100,
             skew_factor: 0.5,
+            maker_fee_bps: 0.0,
             tick_interval_ms: 100,
             avellaneda_stoikov: None,
         }

@@ -5,6 +5,20 @@ use crate::signals::BookSignals;
 
 use super::quote_intent::QuoteIntent;
 
+/// Compute the fee-aware minimum spread floor in ticks.
+///
+/// Returns `ceil(2 * maker_fee_bps / 10_000 * mid_price_ticks)`, representing
+/// the round-trip fee cost (both sides) expressed in ticks. If `maker_fee_bps`
+/// is zero or negative, returns 0 (no fee floor).
+#[inline]
+pub fn fee_floor_ticks(maker_fee_bps: f64, mid_price_ticks: i64) -> i64 {
+    if maker_fee_bps <= 0.0 {
+        return 0;
+    }
+    let fee_ticks = 2.0 * maker_fee_bps / 10_000.0 * mid_price_ticks as f64;
+    fee_ticks.ceil() as i64
+}
+
 /// State for the Avellaneda-Stoikov market making strategy.
 ///
 /// Implements the A-S reservation price and optimal spread model
@@ -269,10 +283,12 @@ impl AvellanedaStoikovState {
         let mut bid_ticks = (reservation - half_spread).round() as i64;
         let mut ask_ticks = (reservation + half_spread).round() as i64;
 
-        // 10. Enforce minimum spread floor (MM-07)
+        // 10. Enforce minimum spread floor (MM-07), including fee-aware floor
+        let fee_floor = fee_floor_ticks(config.maker_fee_bps, metrics.mid_price.as_ticks());
+        let spread_floor = config.min_spread_ticks.max(fee_floor);
         let effective_spread = ask_ticks - bid_ticks;
-        if effective_spread < config.min_spread_ticks {
-            let deficit = config.min_spread_ticks - effective_spread;
+        if effective_spread < spread_floor {
+            let deficit = spread_floor - effective_spread;
             bid_ticks -= (deficit + 1) / 2;
             ask_ticks += deficit / 2;
         }
@@ -344,6 +360,7 @@ mod tests {
             order_qty_lots: 1,
             max_position_lots: 100,
             skew_factor: 0.0,
+            maker_fee_bps: 0.0,
             tick_interval_ms: 100,
             avellaneda_stoikov: Some(test_as_config()),
         }

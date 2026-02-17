@@ -41,6 +41,10 @@ pub struct StrategyConfig {
     /// shift away from the overweight side.
     #[serde(default)]
     pub skew_factor: f64,
+    /// Maker fee in basis points (e.g., 2.0 = 0.02%). Used to compute the
+    /// fee-aware minimum spread floor: quotes never tighter than round-trip fees.
+    #[serde(default)]
+    pub maker_fee_bps: f64,
     /// Strategy tick rate in milliseconds. How often the strategy recomputes quotes.
     pub tick_interval_ms: u64,
     /// Avellaneda-Stoikov configuration (used when strategy_type = "avellaneda_stoikov").

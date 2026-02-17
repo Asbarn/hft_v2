@@ -389,6 +389,7 @@ mod tests {
                 order_qty_lots: 1,
                 max_position_lots: 100,
                 skew_factor: 0.5,
+                maker_fee_bps: 0.0,
                 tick_interval_ms: 100,
                 avellaneda_stoikov: None,
             },

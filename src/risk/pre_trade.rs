@@ -284,6 +284,17 @@ pub struct RiskManager {
     margin_action: MarginAction,
     /// Current IM rate for rejection context (set alongside margin_action).
     margin_im_rate: f64,
+    /// UTC day number when daily P&L was last reset (days since Unix epoch).
+    last_reset_day: u64,
+}
+
+/// Return current UTC day number (days since Unix epoch).
+fn current_utc_day() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 86400
 }
 
 impl RiskManager {
@@ -314,6 +325,7 @@ impl RiskManager {
             stale_threshold_secs: book_config.stale_threshold_secs as f64,
             margin_action: MarginAction::Normal,
             margin_im_rate: 0.0,
+            last_reset_day: current_utc_day(),
         }
     }
 
@@ -335,6 +347,17 @@ impl RiskManager {
         position: i64,
         feed_stale: bool,
     ) -> Result<(), RiskRejection> {
+        // 0. Daily P&L reset at UTC midnight
+        let today = current_utc_day();
+        if today != self.last_reset_day {
+            tracing::info!(
+                previous_pnl = self.daily_pnl_ticks,
+                "Daily P&L reset at UTC midnight"
+            );
+            self.daily_pnl_ticks = 0;
+            self.last_reset_day = today;
+        }
+
         // 1. Kill switch (RISK-05, RISK-06)
         if self.kill_switch.is_active() {
             return Err(RiskRejection::KillSwitchActive);
@@ -519,6 +542,7 @@ mod tests {
             order_qty_lots: 1,
             max_position_lots: 10,
             skew_factor: 0.5,
+            maker_fee_bps: 0.0,
             tick_interval_ms: 100,
             avellaneda_stoikov: None,
         }
