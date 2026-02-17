@@ -30,23 +30,24 @@ pub struct QuoteManager {
     resting_ask: Option<RestingOrder>,
     /// Trading symbol.
     symbol: String,
-    /// Tick size for this instrument (used for price formatting context).
-    #[allow(dead_code)]
+    /// Tick size for this instrument (used for price formatting and notional calc).
     tick_size: f64,
-    /// Lot size for this instrument (used for quantity formatting context).
-    #[allow(dead_code)]
+    /// Lot size for this instrument (used for quantity formatting and notional calc).
     lot_size: f64,
+    /// Minimum order notional in USD (e.g., 5.0 for Bybit). 0 = disabled.
+    min_order_notional: f64,
 }
 
 impl QuoteManager {
     /// Create a new QuoteManager.
-    pub fn new(symbol: String, tick_size: f64, lot_size: f64) -> Self {
+    pub fn new(symbol: String, tick_size: f64, lot_size: f64, min_order_notional: f64) -> Self {
         Self {
             resting_bid: None,
             resting_ask: None,
             symbol,
             tick_size,
             lot_size,
+            min_order_notional,
         }
     }
 
@@ -218,6 +219,9 @@ impl QuoteManager {
     }
 
     /// Submit a new order and track it as resting.
+    ///
+    /// Enforces minimum order notional: if the order value would be below the
+    /// exchange minimum (e.g., 5 USDT on Bybit), qty is bumped up automatically.
     async fn submit_new_order(
         &mut self,
         side: Side,
@@ -227,6 +231,29 @@ impl QuoteManager {
         best_bid: Option<Price>,
         best_ask: Option<Price>,
     ) -> Result<()> {
+        // Enforce minimum order notional
+        let qty = if self.min_order_notional > 0.0 {
+            let price_f64 = price.to_f64(self.tick_size);
+            let notional = qty.to_f64(self.lot_size) * price_f64;
+            if notional < self.min_order_notional && price_f64 > 0.0 {
+                let min_lots = (self.min_order_notional / (price_f64 * self.lot_size)).ceil() as u64;
+                let bumped = Quantity::from_raw(min_lots);
+                tracing::debug!(
+                    side = %side,
+                    original_lots = qty.as_raw(),
+                    bumped_lots = min_lots,
+                    notional = notional,
+                    min_notional = self.min_order_notional,
+                    "Bumped order qty to meet minimum notional"
+                );
+                bumped
+            } else {
+                qty
+            }
+        } else {
+            qty
+        };
+
         match engine
             .submit_order(side, Some(price), qty, Urgency::Normal, best_bid, best_ask, false)
             .await
@@ -344,7 +371,7 @@ mod tests {
 
     #[test]
     fn test_new_quote_manager() {
-        let qm = QuoteManager::new("BTCUSDT".to_string(), 0.10, 0.001);
+        let qm = QuoteManager::new("BTCUSDT".to_string(), 0.10, 0.001, 0.0);
         assert!(qm.resting_bid_price().is_none());
         assert!(qm.resting_ask_price().is_none());
         assert_eq!(qm.symbol(), "BTCUSDT");
@@ -352,7 +379,7 @@ mod tests {
 
     #[test]
     fn test_on_order_update_clears_bid() {
-        let mut qm = QuoteManager::new("BTCUSDT".to_string(), 0.10, 0.001);
+        let mut qm = QuoteManager::new("BTCUSDT".to_string(), 0.10, 0.001, 0.0);
 
         // Manually set a resting bid
         qm.resting_bid = Some(RestingOrder {
@@ -371,7 +398,7 @@ mod tests {
 
     #[test]
     fn test_on_order_update_clears_ask() {
-        let mut qm = QuoteManager::new("BTCUSDT".to_string(), 0.10, 0.001);
+        let mut qm = QuoteManager::new("BTCUSDT".to_string(), 0.10, 0.001, 0.0);
 
         qm.resting_ask = Some(RestingOrder {
             order_link_id: "test_ask_1".to_string(),
@@ -388,7 +415,7 @@ mod tests {
 
     #[test]
     fn test_on_order_update_non_terminal_does_nothing() {
-        let mut qm = QuoteManager::new("BTCUSDT".to_string(), 0.10, 0.001);
+        let mut qm = QuoteManager::new("BTCUSDT".to_string(), 0.10, 0.001, 0.0);
 
         qm.resting_bid = Some(RestingOrder {
             order_link_id: "test_bid_2".to_string(),
@@ -408,7 +435,7 @@ mod tests {
 
     #[test]
     fn test_on_order_update_wrong_id_does_nothing() {
-        let mut qm = QuoteManager::new("BTCUSDT".to_string(), 0.10, 0.001);
+        let mut qm = QuoteManager::new("BTCUSDT".to_string(), 0.10, 0.001, 0.0);
 
         qm.resting_bid = Some(RestingOrder {
             order_link_id: "test_bid_3".to_string(),
@@ -424,7 +451,7 @@ mod tests {
 
     #[test]
     fn test_on_order_update_rejected_clears() {
-        let mut qm = QuoteManager::new("BTCUSDT".to_string(), 0.10, 0.001);
+        let mut qm = QuoteManager::new("BTCUSDT".to_string(), 0.10, 0.001, 0.0);
 
         qm.resting_ask = Some(RestingOrder {
             order_link_id: "test_ask_rej".to_string(),

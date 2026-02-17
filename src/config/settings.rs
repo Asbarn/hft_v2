@@ -228,6 +228,10 @@ pub struct SymbolConfig {
     pub name: String,
     pub tick_size: f64,
     pub lot_size: f64,
+    /// Minimum order notional in USD (e.g., Bybit requires 5 USDT).
+    /// Orders below this are automatically sized up. 0 = disabled.
+    #[serde(default)]
+    pub min_order_notional: f64,
 }
 
 /// Logging configuration.

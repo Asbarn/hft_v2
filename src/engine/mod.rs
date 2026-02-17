@@ -88,7 +88,7 @@ pub async fn run_execution_consumer(
             config.execution.cancel_rate_limit,
         ));
 
-        quote_manager = Some(QuoteManager::new(symbol.clone(), tick_size, lot_size));
+        quote_manager = Some(QuoteManager::new(symbol.clone(), tick_size, lot_size, config.symbol.min_order_notional));
 
         let mut recon = Reconciler::new(config.execution.reconciliation_interval_secs, lot_size);
 
@@ -433,7 +433,7 @@ pub async fn run_strategy_loop(
             config.execution.cancel_rate_limit,
         ));
 
-        quote_manager = Some(QuoteManager::new(symbol.clone(), tick_size, lot_size));
+        quote_manager = Some(QuoteManager::new(symbol.clone(), tick_size, lot_size, config.symbol.min_order_notional));
 
         let mut recon = Reconciler::new(config.execution.reconciliation_interval_secs, lot_size);
 

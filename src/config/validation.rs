@@ -361,6 +361,7 @@ mod tests {
                 name: "BTCUSDT".to_string(),
                 tick_size: 0.10,
                 lot_size: 0.001,
+                min_order_notional: 0.0,
             },
             logging: LoggingConfig {
                 level: "info,hft_v2=debug".to_string(),

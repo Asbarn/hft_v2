@@ -17,6 +17,8 @@ name = "1000PEPEUSDT"
 # 1000PEPEUSDT tick_size=0.0000010, qtyStep=100 (Bybit /v5/market/instruments-info, 2026-02-17)
 tick_size = 0.0000010
 lot_size = 100
+# Bybit minimum order value is 5 USDT; orders below this are auto-sized up
+min_order_notional = 5.0
 
 [logging]
 # RUST_LOG-style filter directive
@@ -52,8 +54,8 @@ cancel_rate_limit = 20
 strategy_type = "avellaneda_stoikov"
 half_spread_ticks = 5
 min_spread_ticks = 6
-# 10 lots * 100 units * ~$0.00444 = ~$4.44 notional
-order_qty_lots = 10
+# 13 lots * 100 units * ~$0.00444 = ~$5.77 notional (above $5 min)
+order_qty_lots = 13
 max_position_lots = 100
 # Bybit maker fee = 0.02% = 2 bps; fee-aware floor = ceil(2 * 2/10000 * mid_ticks)
 maker_fee_bps = 2.0
