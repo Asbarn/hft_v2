@@ -1,4 +1,8 @@
-# AWS Deployment - HFT Bybit Market Maker
+# AWS Deployment — Bybit Market Maker
+
+Reference notes for running the engine on a co-located AWS instance. Concrete account
+identifiers (instance/AMI/security-group IDs, public IP, key-pair name) are intentionally
+omitted — substitute your own.
 
 ## Infrastructure
 
@@ -6,68 +10,68 @@
 |----------|-------|
 | **Region** | `ap-southeast-1` (Singapore) |
 | **Availability Zone** | `ap-southeast-1a` (AZ ID: `apse1-az2`) |
-| **Instance ID** | `i-062d9362b80b27eff` |
-| **Instance Type** | `c7i-flex.large` (2 vCPU, 4GB RAM) |
-| **AMI** | `ami-0eb42678783f21d53` (Amazon Linux 2023, kernel 6.12) |
-| **Public IP** | `47.129.230.57` |
-| **Key Pair** | `hft-singapore` (ED25519) |
-| **Security Group** | `sg-0c9187903a9202d72` (`hft-sg`) - SSH only (port 22) |
-| **Disk** | 30GB gp3 EBS |
+| **Instance Type** | `c7i-flex.large` (2 vCPU, 4 GB RAM) |
+| **OS** | Amazon Linux 2023 (kernel 6.12) |
+| **Disk** | 30 GB gp3 EBS |
+| **Security Group** | SSH only (port 22), restricted to a single source IP |
 
-## Why Singapore apse1-az2?
+## Why Singapore `apse1-az2`?
 
-Bybit's matching engine runs on AWS Singapore in Availability Zones `apse1-az2` and `apse1-az3` (per [Bybit API FAQ](https://bybit-exchange.github.io/docs/faq)). Placing our server in the same AZ minimizes network hops.
+Bybit's matching engine runs on AWS Singapore in availability zones `apse1-az2` and
+`apse1-az3` (per the [Bybit API FAQ](https://bybit-exchange.github.io/docs/faq)). Placing the
+engine in the same AZ minimises network hops. AZ *names* (`ap-southeast-1a`) are shuffled per
+account — the AZ **ID** (`apse1-az2`) is the one that matters.
 
-## Latency Results
+## Measured network latency
 
-### EC2 Singapore (apse1-az2)
+Measured 2026-02-17 from a `c7i-flex.large` in `apse1-az2`:
 
-| Endpoint | Ping RTT | REST Total | TCP Connect | TLS Handshake |
+| Endpoint | Ping RTT | REST total | TCP connect | TLS handshake |
 |----------|----------|------------|-------------|---------------|
-| api.bybit.com | 0.96ms | 16ms | 1.7ms | 8.6ms |
-| api-demo.bybit.com | 0.97ms | 14ms | 1.7ms | 8.6ms |
-| stream.bybit.com | 0.96ms | - | - | - |
+| `api.bybit.com` | 0.96 ms | 16 ms | 1.7 ms | 8.6 ms |
+| `api-demo.bybit.com` | 0.97 ms | 14 ms | 1.7 ms | 8.6 ms |
+| `stream.bybit.com` | 0.96 ms | — | — | — |
 
-### Local Machine (Windows, for comparison)
+For comparison, from a residential connection in Europe:
 
-| Endpoint | REST Total | TCP Connect | TLS Handshake |
+| Endpoint | REST total | TCP connect | TLS handshake |
 |----------|------------|-------------|---------------|
-| api.bybit.com | 350ms | 65ms | 140ms |
-| api-demo.bybit.com | 367ms | 61ms | 130ms |
+| `api.bybit.com` | 350 ms | 65 ms | 140 ms |
+| `api-demo.bybit.com` | 367 ms | 61 ms | 130 ms |
 
-**Improvement: ~22x faster REST round-trip (350ms -> 16ms)**
+**~22× faster REST round-trip from the co-located instance (350 ms → 16 ms).**
 
-## SSH Access
-
-```bash
-ssh -i ~/.ssh/hft-singapore.pem ec2-user@47.129.230.57
-```
-
-## Deployed Files
+## Deployed layout
 
 ```
 ~/hft_v2/
-  target/release/hft_v2   # Release binary
-  config.toml              # Trading config
-  .env                     # API keys (BYBIT_API_KEY, BYBIT_API_SECRET)
-  data/                    # Trade logs
-  logs/                    # App logs
-  state/                   # Persisted engine state
+  target/release/hft_v2    # release binary
+  config.toml              # trading config
+  .env                     # BYBIT_API_KEY / BYBIT_API_SECRET (never committed)
+  data/                    # trade logs
+  logs/                    # app logs
+  state/                   # persisted engine state (crash recovery)
 ```
 
-## Running the Bot (systemd)
-
-### One-time setup
+## One-time EC2 setup
 
 ```bash
-ssh -i ~/.ssh/hft-singapore.pem ec2-user@47.129.230.57
-# Install the systemd unit file
+ssh -i ~/.ssh/<your-key>.pem ec2-user@<instance-ip>
+
+# Rust toolchain
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+source ~/.cargo/env
+
+# Build dependencies (Amazon Linux 2023)
+sudo dnf install -y git gcc openssl-devel pkg-config
+
+# systemd unit
 sudo cp ~/hft_v2/deploy/hft-mm.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable hft-mm   # auto-start on boot
+sudo systemctl enable hft-mm     # auto-start on boot
 ```
 
-### Start / Stop / Restart
+## Run / stop
 
 ```bash
 sudo systemctl start hft-mm
@@ -76,75 +80,53 @@ sudo systemctl restart hft-mm
 sudo systemctl status hft-mm
 ```
 
-### Logs (via journald)
+The unit auto-restarts on crash (5 s delay, max 5 restarts per 60 s burst window). Combined
+with Bybit DCP (disconnect-cancel-all) and the persisted state file, a restart re-attaches to
+exchange state rather than starting blind — see `src/engine/recovery.rs`.
+
+## Logs (journald)
 
 ```bash
-# Live tail:
-journalctl -u hft-mm -f
-# Last 100 lines:
-journalctl -u hft-mm -n 100 --no-pager
-# Filter for key events:
+journalctl -u hft-mm -f                    # live tail
+journalctl -u hft-mm -n 100 --no-pager     # last 100 lines
 journalctl -u hft-mm --no-pager | grep -E 'STATS|Fill|LATENCY|Kill|ERROR'
 ```
 
-The service auto-restarts on crash (5s delay, max 5 restarts per 60s burst window).
-
-## Current Status
-
-The bot is running (PID 34050). Observations from initial logs:
-- Book data streaming at ~50 updates/sec (20ms intervals)
-- Sell-side orders placing and filling successfully
-- ~~Buy-side orders hitting `error decoding response body`~~ — **Fixed** in `fc42946` (two-phase response parsing). Needs redeploy.
-- Position oscillating around -5 to +5 lots
-- Realized P&L: +15 ticks so far
-- IM rate: 2.59% (healthy, well below 70% reduce-limits threshold)
-
-## Deploying Updates
-
-### Prerequisites (one-time EC2 setup)
+## Deploying an update
 
 ```bash
-ssh -i ~/.ssh/hft-singapore.pem ec2-user@47.129.230.57
-
-# Install Rust toolchain
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-source ~/.cargo/env
-
-# Install build dependencies (Amazon Linux 2023)
-sudo dnf install -y git gcc openssl-devel pkg-config
-```
-
-### Deploy
-
-```bash
-ssh -i ~/.ssh/hft-singapore.pem ec2-user@47.129.230.57
+ssh -i ~/.ssh/<your-key>.pem ec2-user@<instance-ip>
 cd ~/hft_v2
-
-# Pull latest code
 git pull
-
-# Build release binary
 cargo build --release
-
-# Reinstall service file (if changed) and restart
 sudo cp deploy/hft-mm.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl restart hft-mm
-
-# Verify startup
 sleep 2 && journalctl -u hft-mm -n 20 --no-pager
 ```
 
-### Quick deploy one-liner (from local machine)
+## Observed run — 2026-02-17, Bybit **Demo Trading**
 
-```bash
-ssh -i ~/.ssh/hft-singapore.pem ec2-user@47.129.230.57 \
-  'cd ~/hft_v2 && git pull && cargo build --release && sudo cp deploy/hft-mm.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl restart hft-mm && sleep 2 && journalctl -u hft-mm -n 20 --no-pager'
-```
+Recorded while the engine was quoting `1000PEPEUSDT` on Bybit's demo-trading endpoints
+(`api-demo.bybit.com`) against **live mainnet market data**, at ~$5.77 notional per side:
 
-## Notes
+- book data streaming at ~50 updates/sec (20 ms intervals)
+- sell-side orders placing and filling; buy side initially failed on `error decoding response
+  body`, fixed by two-phase response parsing (see `src/execution/rest_client.rs`)
+- position oscillating between −5 and +5 lots
+- realized P&L **+15 ticks** (1 tick = `tick_size × lot_size` = $0.0001, so ≈ $0.0015 — a
+  functional signal that the loop closes round trips, **not** a profitability result)
+- initial-margin rate 2.59%, well below the 70% reduce-limits threshold
 
-- **IP is ephemeral** - will change if instance is stopped/started. Attach an Elastic IP for persistence.
-- **Free-tier instance** - account is restricted to free-tier types. Upgrade to `c7i.xlarge` for production when restrictions lift.
-- **Rotate AWS access key** - credentials were exposed during setup.
-- **Security group** allows SSH from `0.0.0.0/0` - restrict to your IP for production.
+Mainnet endpoints and larger sizing were wired up in the final commit; see
+[Project status](README.md#project-status) for what was and was not run with real capital.
+
+## Operational notes
+
+- **Elastic IP** — a stopped/started instance gets a new public IP; attach an EIP if you need
+  a stable address.
+- **Instance sizing** — `c7i-flex.large` is burstable; a sustained hot path wants a
+  non-flex instance (`c7i.xlarge` or better) with the strategy thread pinned to a core.
+- **Security group** — never leave SSH open to `0.0.0.0/0`; restrict to a single source IP.
+- **Credentials** — API keys live only in `.env` on the instance (gitignored). Use a key
+  scoped to trading on one symbol, with withdrawals disabled and an IP allow-list.
