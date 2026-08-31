@@ -3,3 +3,7 @@ target/
 *.log
 logs/
 data/
+
+# Planning artifacts (kept local, not part of the public repo)
+.planning/
+state/
