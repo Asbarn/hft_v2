@@ -1,12 +1,20 @@
-# HFT Engine Configuration (Production)
+# HFT Engine Configuration
+#
+# SAFE BY DEFAULT: this file ships in PAPER mode against Bybit's DEMO endpoints, so a fresh
+# clone cannot place a real order. Market data is always live mainnet.
+#
+# To trade for real you must change BOTH of the following, deliberately:
+#   1. [exchange] rest_url / ws_private_url -> the production hosts (commented out below)
+#   2. [paper]    mode = "live"
+# and supply BYBIT_API_KEY / BYBIT_API_SECRET in .env. Read the risk limits below first.
 
 [exchange]
-# Public market data WebSocket (mainnet)
+# Public market data WebSocket (mainnet -- shared by demo and live)
 ws_public_url = "wss://stream.bybit.com/v5/public/linear"
-# REST API (production)
-rest_url = "https://api.bybit.com"
-# Private WebSocket (production)
-ws_private_url = "wss://stream.bybit.com/v5/private"
+# REST API (demo trading).      Production: "https://api.bybit.com"
+rest_url = "https://api-demo.bybit.com"
+# Private WebSocket (demo).     Production: "wss://stream.bybit.com/v5/private"
+ws_private_url = "wss://stream-demo.bybit.com/v5/private"
 # Validity window for authenticated requests (ms)
 recv_window_ms = 5000
 # DCP (Disconnect Cancel All) window in seconds (0 = disabled, 3-300 for live mode)
@@ -125,8 +133,9 @@ state_dir = "state"
 heartbeat_secs = 30
 
 [paper]
-# Trading mode: "paper" for simulation, "live" for real orders
-mode = "live"
+# Trading mode: "paper" = simulated fills, no orders leave the process.
+#               "live"  = real orders against whatever [exchange] points at.
+mode = "paper"
 # Non-adverse fill probability (0.1-1.0, lower = more conservative)
 fill_probability = 0.5
 # Simulated round-trip latency (ms, models non-colocated API latency)
