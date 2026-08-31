@@ -47,9 +47,9 @@ pub struct HotPathEvent {
     pub mm_rate: f64, // account MM rate (0.0 when not a WalletUpdate)
 
     // === Fill data (meaningful when event_type == FillUpdate) ===
-    pub fill_side: u8,           // 0 = Buy, 1 = Sell (only when FillUpdate)
-    pub fill_qty_lots: u64,      // filled quantity in lots (only when FillUpdate)
-    pub fill_price_ticks: i64,   // fill execution price in ticks (only when FillUpdate)
+    pub fill_side: u8,         // 0 = Buy, 1 = Sell (only when FillUpdate)
+    pub fill_qty_lots: u64,    // filled quantity in lots (only when FillUpdate)
+    pub fill_price_ticks: i64, // fill execution price in ticks (only when FillUpdate)
 }
 
 /// Event type discriminant for HotPathEvent.
@@ -123,8 +123,8 @@ impl Default for QuoteCommand {
 }
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::book::book::ArrayOrderBook;
 use crate::book::metrics::BookMetrics;
@@ -132,13 +132,13 @@ use crate::config::settings::Config;
 use crate::core::types::{Price, Quantity, Side};
 use crate::engine::latency::LatencyHistograms;
 use crate::engine::state::{PersistedState, StateGuard};
-use crate::paper::trade_log::{TradeLogEntry, TradeLogger};
 use crate::paper::PaperExecutionEngine;
+use crate::paper::trade_log::{TradeLogEntry, TradeLogger};
 use crate::risk::kill_switch::KillSwitch;
 use crate::risk::margin_monitor::{MarginAction, MarginMonitor};
 use crate::risk::pre_trade::RiskManager;
-use crate::signals::adverse_selection::AdverseSelectionDetector;
 use crate::signals::SignalEngine;
+use crate::signals::adverse_selection::AdverseSelectionDetector;
 use crate::strategy::{AvellanedaStoikovState, FixedSpreadState, QuoteIntent, Strategy};
 
 /// Run the strategy hot loop on a dedicated `std::thread`.
@@ -237,7 +237,10 @@ pub fn strategy_hot_loop(
         ));
 
         let date_str = chrono_date_string();
-        let log_path = format!("{}/paper_trades_{}.jsonl", config.paper.trade_log_dir, date_str);
+        let log_path = format!(
+            "{}/paper_trades_{}.jsonl",
+            config.paper.trade_log_dir, date_str
+        );
         match TradeLogger::new(Path::new(&log_path)) {
             Ok(logger) => {
                 tracing::info!(path = %log_path, "[hot] Paper trade logger initialized");
@@ -268,7 +271,9 @@ pub fn strategy_hot_loop(
     // Alias for convenience (guard.state is the canonical PersistedState)
     #[allow(unused_macros)]
     macro_rules! persisted_state {
-        () => { guard.state }
+        () => {
+            guard.state
+        };
     }
 
     tracing::info!(
@@ -304,10 +309,10 @@ pub fn strategy_hot_loop(
     // HDR histogram latency tracking (Phase 6 Plan 2)
     let mut histograms = LatencyHistograms::new();
     let mut last_latency_report = std::time::Instant::now();
-    let mut latency_report_counter: u64 = 0;
+    let mut housekeeping_counter: u64 = 0;
+    let mut latency_summary_counter: u64 = 0;
 
     // Event counter for periodic Instant::now() checks
-    let mut event_counter: u64 = 0;
 
     // Funding rate state (updated by TickerUpdate events)
     let mut current_funding_rate: Option<f64> = None;
@@ -327,7 +332,60 @@ pub fn strategy_hot_loop(
             break;
         }
 
-        // 2. Check feedback consumer first (fills/wallet are higher priority)
+        // 2. Periodic housekeeping -- stats, heartbeat state save, latency reporting.
+        //
+        //    This runs BEFORE event processing on purpose. The handlers below `continue`
+        //    on several paths (warmup, no quote refresh, risk rejection), so housekeeping
+        //    placed after them is starved exactly when the engine is busy: in a live run
+        //    that produced one STATS line in 160s instead of one every 5s, and no latency
+        //    report at all. The counter gate keeps `Instant::now()` off the spin path.
+        housekeeping_counter += 1;
+        if housekeeping_counter >= 100 {
+            housekeeping_counter = 0;
+            let now = std::time::Instant::now();
+
+            if now.duration_since(last_stats_time).as_secs() >= stats_interval_secs {
+                last_stats_time = now;
+                emit_stats(
+                    is_paper_mode,
+                    &paper_engine,
+                    live_position,
+                    &risk_manager,
+                    last_mid_price,
+                    last_spread_ticks,
+                    &last_signals,
+                    &last_intent,
+                    &margin_monitor,
+                    tick_size,
+                    kill_switch_active.load(Ordering::Relaxed),
+                );
+            }
+
+            if heartbeat_secs > 0 && now.duration_since(last_state_save).as_secs() >= heartbeat_secs
+            {
+                if let Err(e) = guard.state.save(&state_dir) {
+                    tracing::error!(error = %e, "[hot] Failed heartbeat state save");
+                }
+                last_state_save = now;
+            }
+
+            if now.duration_since(last_latency_report).as_secs() >= 5 {
+                histograms.report();
+                histograms.reset();
+                last_latency_report = now;
+
+                // Roughly once a minute, also emit the since-start distribution. A market
+                // maker is usually killed by a supervisor rather than exiting cleanly, so
+                // the whole-run summary must not depend on reaching shutdown.
+                latency_summary_counter += 1;
+                if latency_summary_counter >= 12 {
+                    latency_summary_counter = 0;
+                    histograms.report_final();
+                }
+            }
+        }
+
+        // 3. Check feedback consumer first (fills/wallet are higher priority)
         while let Ok(fb_event) = feedback_consumer.pop() {
             match fb_event.event_type {
                 HotPathEventType::FillUpdate => {
@@ -378,7 +436,7 @@ pub fn strategy_hot_loop(
             }
         }
 
-        // 3. Check feed event consumer
+        // 4. Check feed event consumer
         let event = match event_consumer.pop() {
             Ok(event) => event,
             Err(_) => {
@@ -386,8 +444,6 @@ pub fn strategy_hot_loop(
                 continue;
             }
         };
-
-        event_counter += 1;
 
         match event.event_type {
             HotPathEventType::Shutdown => {
@@ -425,11 +481,10 @@ pub fn strategy_hot_loop(
                 };
                 live_position += signed_qty;
                 // Persist state on fill (P&L computed internally)
-                let pnl_delta = guard.state.update_on_fill(
-                    side,
-                    event.fill_qty_lots,
-                    event.fill_price_ticks,
-                );
+                let pnl_delta =
+                    guard
+                        .state
+                        .update_on_fill(side, event.fill_qty_lots, event.fill_price_ticks);
                 if pnl_delta != 0 {
                     risk_manager.record_fill_pnl(pnl_delta);
                 }
@@ -479,9 +534,8 @@ pub fn strategy_hot_loop(
 
                 // Timestamp: signal computation done
                 let signal_done = std::time::Instant::now();
-                histograms.record_signal_compute(
-                    signal_done.duration_since(pop_time).as_nanos() as u64,
-                );
+                histograms
+                    .record_signal_compute(signal_done.duration_since(pop_time).as_nanos() as u64);
 
                 // b. Warmup gate
                 if !signals.all_warm {
@@ -550,21 +604,15 @@ pub fn strategy_hot_loop(
                 );
 
                 // h. Risk gate (feed_stale computed at top of BookUpdate handler)
-                let risk_result = risk_manager.check_quote(
-                    &intent,
-                    metrics.mid_price,
-                    position,
-                    feed_stale,
-                );
+                let risk_result =
+                    risk_manager.check_quote(&intent, metrics.mid_price, position, feed_stale);
 
                 // Timestamp: risk check done
                 let risk_done = std::time::Instant::now();
-                histograms.record_risk_check(
-                    risk_done.duration_since(strategy_done).as_nanos() as u64,
-                );
-                histograms.record_tick_to_order(
-                    risk_done.duration_since(pop_time).as_nanos() as u64,
-                );
+                histograms
+                    .record_risk_check(risk_done.duration_since(strategy_done).as_nanos() as u64);
+                histograms
+                    .record_tick_to_order(risk_done.duration_since(pop_time).as_nanos() as u64);
 
                 if let Err(rejection) = risk_result {
                     tracing::warn!(
@@ -610,7 +658,9 @@ pub fn strategy_hot_loop(
                                 synthetic_trades.push(crate::feed::trade_buffer::Trade {
                                     timestamp: now_ms,
                                     price: Price::from_ticks(event.ask_price_ticks),
-                                    qty: Quantity::from_raw(event.trade_volume_since_last - half_vol),
+                                    qty: Quantity::from_raw(
+                                        event.trade_volume_since_last - half_vol,
+                                    ),
                                     side: Side::Buy,
                                 });
                             }
@@ -633,7 +683,9 @@ pub fn strategy_hot_loop(
                                         qty_lots: fill.qty.as_raw(),
                                         position_after: pe.pnl().position(),
                                         realized_pnl_ticks: pe.pnl().realized_pnl_ticks(),
-                                        unrealized_pnl_ticks: pe.pnl().unrealized_pnl_ticks(event.mid_ticks),
+                                        unrealized_pnl_ticks: pe
+                                            .pnl()
+                                            .unrealized_pnl_ticks(event.mid_ticks),
                                         microprice: signals.microprice,
                                         raw_ofi: signals.raw_ofi,
                                         vol_fast: signals.vol_fast,
@@ -685,48 +737,6 @@ pub fn strategy_hot_loop(
                 last_spread_ticks = metrics.spread_ticks;
             }
         }
-
-        // Periodic stats (check time every ~50 events to avoid Instant::now() overhead)
-        if event_counter % 50 == 0 {
-            let now = std::time::Instant::now();
-            if now.duration_since(last_stats_time).as_secs() >= stats_interval_secs {
-                last_stats_time = now;
-                emit_stats(
-                    is_paper_mode,
-                    &paper_engine,
-                    live_position,
-                    &risk_manager,
-                    last_mid_price,
-                    last_spread_ticks,
-                    &last_signals,
-                    &last_intent,
-                    &margin_monitor,
-                    tick_size,
-                    kill_switch_active.load(Ordering::Relaxed),
-                );
-            }
-
-            // Periodic heartbeat state save
-            if heartbeat_secs > 0
-                && now.duration_since(last_state_save).as_secs() >= heartbeat_secs
-            {
-                if let Err(e) = guard.state.save(&state_dir) {
-                    tracing::error!(error = %e, "[hot] Failed heartbeat state save");
-                }
-                last_state_save = now;
-            }
-        }
-
-        // Periodic latency reporting (every ~100 events, check if 5 seconds elapsed)
-        latency_report_counter += 1;
-        if latency_report_counter >= 100 {
-            latency_report_counter = 0;
-            if last_latency_report.elapsed().as_secs() >= 5 {
-                histograms.report();
-                histograms.reset();
-                last_latency_report = std::time::Instant::now();
-            }
-        }
     }
 
     // Final state save on clean exit (guard.drop() will also save, idempotent)
@@ -745,6 +755,9 @@ pub fn strategy_hot_loop(
     if let Some(ref mut logger) = trade_logger {
         let _ = logger.flush();
     }
+
+    // Whole-run latency summary (lifetime histograms, never reset)
+    histograms.report_final();
 
     tracing::info!("[hot] Strategy hot loop shutdown complete");
 }
@@ -961,9 +974,7 @@ mod tests {
     #[test]
     #[cfg(feature = "count-alloc")]
     fn test_hot_path_zero_allocation() {
-        use crate::config::settings::{
-            BookConfig, RiskConfig, SignalsConfig, StrategyConfig,
-        };
+        use crate::config::settings::{BookConfig, RiskConfig, SignalsConfig, StrategyConfig};
 
         // 1. Pre-initialize all components (allocation allowed during setup)
         let signals_config = SignalsConfig {
@@ -1007,16 +1018,16 @@ mod tests {
         // 2. Warm up signal engine (EWMA needs warmup: slow lambda=0.94 needs 17 returns = 18 observations)
         for i in 0..20 {
             let _ = signal_engine.update_from_data(
-                100000.0 + i as f64,      // microprice
-                1000000 + i,              // mid_ticks
-                999999 + i,               // bid_price_ticks
-                100,                      // bid_qty
-                1000001 + i,              // ask_price_ticks
-                100,                      // ask_qty
-                0.1,                      // imbalance_5
-                0.05,                     // imbalance_10
-                Some(0.0001),             // funding_rate
-                Some(1700000000000),      // next_funding_time
+                100000.0 + i as f64, // microprice
+                1000000 + i,         // mid_ticks
+                999999 + i,          // bid_price_ticks
+                100,                 // bid_qty
+                1000001 + i,         // ask_price_ticks
+                100,                 // ask_qty
+                0.1,                 // imbalance_5
+                0.05,                // imbalance_10
+                Some(0.0001),        // funding_rate
+                Some(1700000000000), // next_funding_time
             );
         }
 
@@ -1043,7 +1054,7 @@ mod tests {
                 ask_qty,
                 imbalance_5,
                 imbalance_10,
-                None,  // no funding update on this tick
+                None, // no funding update on this tick
                 None,
             );
 
@@ -1059,12 +1070,7 @@ mod tests {
             let intent = strategy.on_tick(&metrics, &signals, 0, &strategy_config);
 
             // Risk check
-            let _ = risk_manager.check_quote(
-                &intent,
-                metrics.mid_price,
-                0,
-                false,
-            );
+            let _ = risk_manager.check_quote(&intent, metrics.mid_price, 0, false);
 
             // Prevent optimizer elision
             std::hint::black_box(&intent);
