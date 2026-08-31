@@ -3,6 +3,9 @@ name = "hft_v2"
 version = "0.1.0"
 edition = "2024"
 build = "build.rs"
+description = "Low-latency Rust market-making engine for Bybit V5 perpetual futures"
+repository = "https://github.com/Asbarn/hft_v2"
+license = "MIT OR Apache-2.0"
 
 [dependencies]
 # Async runtime
