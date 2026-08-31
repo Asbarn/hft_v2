@@ -17,6 +17,17 @@ use crate::feed::messages::OrderbookData;
 /// The underlying ArrayOrderBook is protected by an `Arc<Mutex<...>>` so that the
 /// strategy loop can concurrently read BookMetrics from it. The mutex is held only
 /// for microseconds during apply_snapshot/apply_delta operations.
+/// Sentinel written into the book's stream-sequence tracker after a REST snapshot.
+///
+/// Bybit's REST `/v5/market/orderbook` and the `orderbook.50` WebSocket stream carry
+/// independent `u` (updateId) spaces, so a REST `u` is meaningless as a stream cursor.
+/// Writing one into the tracker makes every subsequent WS delta look like a sequence gap,
+/// which requests another REST snapshot, which re-poisons the tracker -- the book then
+/// never updates again. Storing 0 instead marks the book "initialized but unsequenced":
+/// the `last_update_id() != 0` guard in `handle_orderbook_message` lets the next WS
+/// message re-establish the baseline from the stream's own id space.
+const UNSEQUENCED: u64 = 0;
+
 pub struct BookMaintainer {
     book: Arc<Mutex<ArrayOrderBook>>,
     rest_url: String,
@@ -43,6 +54,7 @@ struct RestOrderbookResult {
     b: Vec<[String; 2]>,
     a: Vec<[String; 2]>,
     u: u64,
+    #[allow(dead_code)]
     seq: u64,
     #[allow(dead_code)]
     ts: u64,
@@ -90,6 +102,20 @@ impl BookMaintainer {
         }
     }
 
+    /// Apply a REST snapshot as the book's new price baseline.
+    ///
+    /// The stream cursor is deliberately left [`UNSEQUENCED`] rather than set to the REST
+    /// `u` -- see that constant for why storing it breaks the feed permanently.
+    fn apply_rest_snapshot(book: &mut ArrayOrderBook, rest: &RestOrderbookResult) {
+        book.apply_snapshot(
+            &rest.b,
+            &rest.a,
+            UNSEQUENCED,
+            UNSEQUENCED,
+            0, // REST carries no WS timestamp
+        );
+    }
+
     /// Main dispatch method called from the feed client for each orderbook message.
     ///
     /// - Snapshots and server restarts (u=1) apply the full snapshot.
@@ -126,10 +152,7 @@ impl BookMaintainer {
         } else if msg_type == "delta" {
             // Gate: discard deltas before first snapshot
             if !book.is_initialized() {
-                tracing::debug!(
-                    update_id = data.u,
-                    "Delta before snapshot, discarding"
-                );
+                tracing::debug!(update_id = data.u, "Delta before snapshot, discarding");
                 return;
             }
 
@@ -193,10 +216,7 @@ impl BookMaintainer {
         let resp: RestOrderbookResponse = self.http_client.get(&url).send().await?.json().await?;
 
         if resp.ret_code != 0 {
-            tracing::error!(
-                ret_code = resp.ret_code,
-                "REST orderbook request failed"
-            );
+            tracing::error!(ret_code = resp.ret_code, "REST orderbook request failed");
             return Ok(());
         }
 
@@ -211,13 +231,7 @@ impl BookMaintainer {
                 ask_count = rest_result.a.len(),
                 "Applying REST re-snapshot (gap recovery)"
             );
-            book.apply_snapshot(
-                &rest_result.b,
-                &rest_result.a,
-                rest_result.u,
-                rest_result.seq,
-                0, // REST doesn't have WS timestamp
-            );
+            Self::apply_rest_snapshot(&mut book, rest_result);
             self.needs_resnapshot = false;
         } else {
             // Periodic comparison: check for drift
@@ -227,13 +241,7 @@ impl BookMaintainer {
                     update_id = rest_result.u,
                     "Book drift detected, applying REST re-snapshot"
                 );
-                book.apply_snapshot(
-                    &rest_result.b,
-                    &rest_result.a,
-                    rest_result.u,
-                    rest_result.seq,
-                    0,
-                );
+                Self::apply_rest_snapshot(&mut book, rest_result);
             } else {
                 tracing::debug!("Periodic snapshot comparison: book is in sync");
             }
@@ -362,6 +370,57 @@ mod tests {
             u,
             seq: 1001,
         }
+    }
+
+    /// Regression: a REST snapshot must not poison the WebSocket sequence tracker.
+    ///
+    /// REST and WS `u` live in different id spaces. Before the fix, applying a REST
+    /// snapshot stored the REST `u`, so every following WS delta was rejected as a gap,
+    /// which triggered another REST snapshot -- the book stopped updating permanently.
+    #[test]
+    fn test_rest_snapshot_does_not_poison_ws_sequence() {
+        let book = Arc::new(Mutex::new(ArrayOrderBook::new(0.10, 0.001)));
+        let mut maintainer = BookMaintainer::with_shared_book(
+            book.clone(),
+            "https://api-demo.bybit.com".to_string(),
+            "BTCUSDT".to_string(),
+            30,
+        );
+
+        // A WS snapshot establishes the stream baseline.
+        maintainer.handle_orderbook_message("snapshot", &make_snapshot_data(55_453_852), 1000);
+        assert_eq!(book.lock().unwrap().last_update_id(), 55_453_852);
+
+        // A REST snapshot lands (drift check or gap recovery): it refreshes prices but
+        // must leave the stream cursor unsequenced rather than storing the REST id.
+        let rest = RestOrderbookResult {
+            s: "BTCUSDT".to_string(),
+            b: vec![["100.00".to_string(), "1.000".to_string()]],
+            a: vec![["100.10".to_string(), "1.500".to_string()]],
+            u: 15_636_002, // REST id space -- must never reach the stream cursor
+            seq: 42,
+            ts: 0,
+        };
+        BookMaintainer::apply_rest_snapshot(&mut book.lock().unwrap(), &rest);
+        assert_eq!(book.lock().unwrap().last_update_id(), UNSEQUENCED);
+
+        // The next WS delta -- far away in the stream's own id space -- must be applied,
+        // not rejected as a gap, and must re-establish the baseline.
+        maintainer.handle_orderbook_message("delta", &make_delta_data(55_454_475), 1001);
+        assert!(
+            !maintainer.needs_resnapshot(),
+            "WS delta after a REST snapshot must not be treated as a sequence gap"
+        );
+        assert_eq!(book.lock().unwrap().last_update_id(), 55_454_475);
+
+        // Sequencing is live again: a contiguous delta applies, a gap is still caught.
+        maintainer.handle_orderbook_message("delta", &make_delta_data(55_454_476), 1002);
+        assert!(!maintainer.needs_resnapshot());
+        maintainer.handle_orderbook_message("delta", &make_delta_data(55_999_999), 1003);
+        assert!(
+            maintainer.needs_resnapshot(),
+            "a genuine gap must still be detected once the stream is re-baselined"
+        );
     }
 
     #[test]
