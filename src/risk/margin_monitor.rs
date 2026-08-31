@@ -162,9 +162,7 @@ impl MarginMonitor {
     pub fn effective_max_position(&self, base_max: i64) -> i64 {
         match self.action() {
             MarginAction::Normal => base_max,
-            MarginAction::ReduceLimits => {
-                (base_max as f64 * self.limit_reduction_factor) as i64
-            }
+            MarginAction::ReduceLimits => (base_max as f64 * self.limit_reduction_factor) as i64,
             MarginAction::CancelAndUnwind | MarginAction::EmergencyFlatten => 0,
         }
     }

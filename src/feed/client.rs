@@ -4,22 +4,22 @@ use std::time::Instant;
 
 use anyhow::Result;
 use futures_util::{SinkExt, StreamExt};
-use tokio::time::{sleep, Duration};
+use tokio::time::{Duration, sleep};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::protocol::Message;
 
-use crate::book::book::ArrayOrderBook;
-use crate::book::maintenance::BookMaintainer;
-use crate::book::metrics::BookMetrics;
-use crate::config::Config;
-use crate::engine::hot_path::{HotPathEvent, HotPathEventType};
-use crate::signals::book_imbalance::compute_imbalance_n;
 use super::health::FeedHealthMonitor;
 use super::heartbeat::heartbeat_loop;
 use super::messages::WsMessage;
 use super::raw_log::RawMessageLogger;
 use super::ticker_state::TickerState;
 use super::trade_buffer::TradeBuffer;
+use crate::book::book::ArrayOrderBook;
+use crate::book::maintenance::BookMaintainer;
+use crate::book::metrics::BookMetrics;
+use crate::config::Config;
+use crate::engine::hot_path::{HotPathEvent, HotPathEventType};
+use crate::signals::book_imbalance::compute_imbalance_n;
 
 /// Maximum backoff between reconnection attempts.
 const MAX_BACKOFF_SECS: u64 = 30;
@@ -75,7 +75,9 @@ pub async fn run_feed_shared(
         config.book.comparison_interval_secs,
     );
     // We use the shared health_monitor via a wrapper
-    let mut health_wrapper = SharedHealthWrapper { inner: health_monitor };
+    let mut health_wrapper = SharedHealthWrapper {
+        inner: health_monitor,
+    };
 
     run_feed_inner_shared(
         config,
@@ -110,7 +112,9 @@ pub async fn run_feed_spsc(
         config.symbol.name.clone(),
         config.book.comparison_interval_secs,
     );
-    let mut health_wrapper = SharedHealthWrapper { inner: health_monitor };
+    let mut health_wrapper = SharedHealthWrapper {
+        inner: health_monitor,
+    };
     let mut raw_logger = create_raw_logger(config);
     let mut backoff_secs = INITIAL_BACKOFF_SECS;
     let mut attempt: u64 = 0;
@@ -179,7 +183,8 @@ async fn connect_and_run_spsc(
     last_spsc_warn: &mut Instant,
     raw_logger: &mut Option<RawMessageLogger>,
 ) -> Result<()> {
-    let (sink, mut stream) = connect_and_subscribe(&config.exchange.ws_public_url, &config.symbol.name).await?;
+    let (sink, mut stream) =
+        connect_and_subscribe(&config.exchange.ws_public_url, &config.symbol.name).await?;
 
     let heartbeat_handle = tokio::spawn(heartbeat_loop(sink));
 
@@ -271,49 +276,52 @@ async fn connect_and_run_spsc(
         // Push HotPathEvent through SPSC after book update
         if is_book_update {
             let book = maintainer.book();
-            if book.is_initialized() {
-                if let (Some(best_bid), Some(best_ask)) = (book.best_bid(), book.best_ask()) {
-                    let bid_ticks = best_bid.as_ticks();
-                    let ask_ticks = best_ask.as_ticks();
-                    let bid_qty = book.best_bid_qty().as_raw();
-                    let ask_qty = book.best_ask_qty().as_raw();
-                    let total_qty = bid_qty as f64 + ask_qty as f64;
-                    let microprice = if total_qty > 0.0 {
-                        (bid_ticks as f64 * ask_qty as f64 + ask_ticks as f64 * bid_qty as f64) / total_qty
-                    } else {
-                        ((bid_ticks + ask_ticks) / 2) as f64
-                    };
-                    let imb5 = compute_imbalance_n(&book, 5);
-                    let imb10 = compute_imbalance_n(&book, 10);
+            if book.is_initialized()
+                && let (Some(best_bid), Some(best_ask)) = (book.best_bid(), book.best_ask())
+            {
+                let bid_ticks = best_bid.as_ticks();
+                let ask_ticks = best_ask.as_ticks();
+                let bid_qty = book.best_bid_qty().as_raw();
+                let ask_qty = book.best_ask_qty().as_raw();
+                let total_qty = bid_qty as f64 + ask_qty as f64;
+                let microprice = if total_qty > 0.0 {
+                    (bid_ticks as f64 * ask_qty as f64 + ask_ticks as f64 * bid_qty as f64)
+                        / total_qty
+                } else {
+                    ((bid_ticks + ask_ticks) / 2) as f64
+                };
+                let imb5 = compute_imbalance_n(&book, 5);
+                let imb10 = compute_imbalance_n(&book, 10);
 
-                    // Compute trade volume delta
-                    let current_cum_vol = { trade_buffer.lock().unwrap().cumulative_volume() };
-                    let vol_delta = current_cum_vol.saturating_sub(*last_cumulative_volume);
-                    *last_cumulative_volume = current_cum_vol;
+                // Compute trade volume delta
+                let current_cum_vol = { trade_buffer.lock().unwrap().cumulative_volume() };
+                let vol_delta = current_cum_vol.saturating_sub(*last_cumulative_volume);
+                *last_cumulative_volume = current_cum_vol;
 
-                    let event = HotPathEvent {
-                        event_type: HotPathEventType::BookUpdate,
-                        timestamp_ns: epoch.elapsed().as_nanos() as u64,
-                        mid_ticks: (bid_ticks + ask_ticks) / 2,
-                        bid_price_ticks: bid_ticks,
-                        bid_qty,
-                        ask_price_ticks: ask_ticks,
-                        ask_qty,
-                        spread_ticks: ask_ticks - bid_ticks,
-                        microprice,
-                        imbalance_5: imb5,
-                        imbalance_10: imb10,
-                        book_initialized: true,
-                        trade_volume_since_last: vol_delta,
-                        ..Default::default()
-                    };
+                let event = HotPathEvent {
+                    event_type: HotPathEventType::BookUpdate,
+                    timestamp_ns: epoch.elapsed().as_nanos() as u64,
+                    mid_ticks: (bid_ticks + ask_ticks) / 2,
+                    bid_price_ticks: bid_ticks,
+                    bid_qty,
+                    ask_price_ticks: ask_ticks,
+                    ask_qty,
+                    spread_ticks: ask_ticks - bid_ticks,
+                    microprice,
+                    imbalance_5: imb5,
+                    imbalance_10: imb10,
+                    book_initialized: true,
+                    trade_volume_since_last: vol_delta,
+                    ..Default::default()
+                };
 
-                    if event_producer.push(event).is_err() {
-                        // SPSC full -- strategy thread falling behind
-                        if last_spsc_warn.elapsed().as_secs() >= 1 {
-                            tracing::warn!("SPSC event buffer full, dropping BookUpdate (strategy thread behind)");
-                            *last_spsc_warn = Instant::now();
-                        }
+                if event_producer.push(event).is_err() {
+                    // SPSC full -- strategy thread falling behind
+                    if last_spsc_warn.elapsed().as_secs() >= 1 {
+                        tracing::warn!(
+                            "SPSC event buffer full, dropping BookUpdate (strategy thread behind)"
+                        );
+                        *last_spsc_warn = Instant::now();
                     }
                 }
             }
@@ -425,7 +433,11 @@ fn handle_message_spsc(
     } else if msg.is_trade() {
         if let Some(trades) = msg.as_trade_data() {
             {
-                trade_buffer.lock().unwrap().push_from_trade_data(&trades, tick_size_recip, lot_size_recip);
+                trade_buffer.lock().unwrap().push_from_trade_data(
+                    &trades,
+                    tick_size_recip,
+                    lot_size_recip,
+                );
             }
             if let Some(last) = trades.last() {
                 tracing::debug!(
@@ -651,7 +663,8 @@ async fn connect_and_run_direct(
     ticker_state: &mut TickerState,
     raw_logger: &mut Option<RawMessageLogger>,
 ) -> Result<()> {
-    let (sink, mut stream) = connect_and_subscribe(&config.exchange.ws_public_url, &config.symbol.name).await?;
+    let (sink, mut stream) =
+        connect_and_subscribe(&config.exchange.ws_public_url, &config.symbol.name).await?;
 
     let heartbeat_handle = tokio::spawn(heartbeat_loop(sink));
 
@@ -672,7 +685,9 @@ async fn connect_and_run_direct(
             &mut raw_log_counter,
             tick_size_recip,
             lot_size_recip,
-            &mut |_| { health.record_update(); },
+            &mut |_| {
+                health.record_update();
+            },
         );
 
         if matches!(msg_result, Ok(Message::Close(_)) | Err(_)) {
@@ -714,7 +729,8 @@ async fn connect_and_run_shared(
     ticker_state: &Arc<Mutex<TickerState>>,
     raw_logger: &mut Option<RawMessageLogger>,
 ) -> Result<()> {
-    let (sink, mut stream) = connect_and_subscribe(&config.exchange.ws_public_url, &config.symbol.name).await?;
+    let (sink, mut stream) =
+        connect_and_subscribe(&config.exchange.ws_public_url, &config.symbol.name).await?;
 
     let heartbeat_handle = tokio::spawn(heartbeat_loop(sink));
 
@@ -735,7 +751,9 @@ async fn connect_and_run_shared(
             &mut raw_log_counter,
             tick_size_recip,
             lot_size_recip,
-            &mut |_| { health.record_update(); },
+            &mut |_| {
+                health.record_update();
+            },
         );
 
         if matches!(msg_result, Ok(Message::Close(_)) | Err(_)) {
@@ -777,10 +795,7 @@ type WsStream = futures_util::stream::SplitStream<
 >;
 
 /// Connect to the WebSocket and send subscription message. Returns (sink, stream).
-async fn connect_and_subscribe(
-    ws_url: &str,
-    symbol: &str,
-) -> Result<(WsSink, WsStream)> {
+async fn connect_and_subscribe(ws_url: &str, symbol: &str) -> Result<(WsSink, WsStream)> {
     let (ws_stream, response) = connect_async(ws_url).await?;
     tracing::info!(
         status = %response.status(),
@@ -1132,7 +1147,11 @@ fn handle_message_shared(
         if let Some(trades) = msg.as_trade_data() {
             // Minimal lock scope: lock, push trades, drop
             {
-                trade_buffer.lock().unwrap().push_from_trade_data(&trades, tick_size_recip, lot_size_recip);
+                trade_buffer.lock().unwrap().push_from_trade_data(
+                    &trades,
+                    tick_size_recip,
+                    lot_size_recip,
+                );
             }
 
             if let Some(last) = trades.last() {
@@ -1182,14 +1201,15 @@ fn handle_message_shared(
 fn log_book_metrics(maintainer: &BookMaintainer, config: &Config) {
     let book = maintainer.book();
     if book.is_initialized()
-        && let Some(metrics) = BookMetrics::compute(&book) {
-            let mid_f64 = metrics.mid_price.as_ticks() as f64 * config.symbol.tick_size;
-            tracing::info!(
-                mid_price = format!("{:.2}", mid_f64),
-                microprice = format!("{:.4}", metrics.microprice * config.symbol.tick_size),
-                spread_ticks = metrics.spread_ticks,
-                imbalance = format!("{:.4}", metrics.imbalance),
-                "BookMetrics"
-            );
-        }
+        && let Some(metrics) = BookMetrics::compute(&book)
+    {
+        let mid_f64 = metrics.mid_price.as_ticks() as f64 * config.symbol.tick_size;
+        tracing::info!(
+            mid_price = format!("{:.2}", mid_f64),
+            microprice = format!("{:.4}", metrics.microprice * config.symbol.tick_size),
+            spread_ticks = metrics.spread_ticks,
+            imbalance = format!("{:.4}", metrics.imbalance),
+            "BookMetrics"
+        );
+    }
 }

@@ -63,10 +63,7 @@ pub async fn recover_state(
     let exchange_position = match rest_client.get_positions(symbol).await {
         Ok(positions) => {
             let pos = parse_exchange_position(&positions, symbol, lot_size);
-            tracing::info!(
-                position = pos,
-                "[recovery] Exchange position queried"
-            );
+            tracing::info!(position = pos, "[recovery] Exchange position queried");
             pos
         }
         Err(e) => {
@@ -252,7 +249,10 @@ mod tests {
             leverage: "10".to_string(),
         }];
         // tick_size = 0.10 -> 69000.00 / 0.10 = 690000 ticks
-        assert_eq!(parse_exchange_avg_entry(&positions, "BTCUSDT", 0.10), 690000);
+        assert_eq!(
+            parse_exchange_avg_entry(&positions, "BTCUSDT", 0.10),
+            690000
+        );
     }
 
     #[test]

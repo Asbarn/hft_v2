@@ -86,7 +86,9 @@ impl ArrayOrderBook {
             let qty = self.parse_qty(&entry[1]);
             if let Some(idx) = self.price_to_bid_idx(price) {
                 self.bids[idx] = qty;
-                if qty.as_raw() > 0 && (self.best_bid_offset == NO_BEST || idx < self.best_bid_offset) {
+                if qty.as_raw() > 0
+                    && (self.best_bid_offset == NO_BEST || idx < self.best_bid_offset)
+                {
                     self.best_bid_offset = idx;
                 }
             }
@@ -98,7 +100,9 @@ impl ArrayOrderBook {
             let qty = self.parse_qty(&entry[1]);
             if let Some(idx) = self.price_to_ask_idx(price) {
                 self.asks[idx] = qty;
-                if qty.as_raw() > 0 && (self.best_ask_offset == NO_BEST || idx < self.best_ask_offset) {
+                if qty.as_raw() > 0
+                    && (self.best_ask_offset == NO_BEST || idx < self.best_ask_offset)
+                {
                     self.best_ask_offset = idx;
                 }
             }
@@ -519,10 +523,7 @@ mod tests {
         );
 
         // Best bid should still be 100.00
-        assert_eq!(
-            book.best_bid().unwrap(),
-            Price::from_f64(100.00, TICK_SIZE)
-        );
+        assert_eq!(book.best_bid().unwrap(), Price::from_f64(100.00, TICK_SIZE));
     }
 
     #[test]
@@ -533,16 +534,10 @@ mod tests {
             level("99.80", "3.000"),
             level("99.70", "4.000"),
         ];
-        let asks = vec![
-            level("100.10", "1.500"),
-            level("100.20", "2.500"),
-        ];
+        let asks = vec![level("100.10", "1.500"), level("100.20", "2.500")];
         let mut book = make_book();
         book.apply_snapshot(&bids, &asks, 1, 100, 1000);
-        assert_eq!(
-            book.best_bid().unwrap(),
-            Price::from_f64(99.90, TICK_SIZE)
-        );
+        assert_eq!(book.best_bid().unwrap(), Price::from_f64(99.90, TICK_SIZE));
 
         // Delta: add a new better bid at 100.00
         let delta_bids = vec![level("100.00", "5.000")];
@@ -550,10 +545,7 @@ mod tests {
         book.apply_delta(&delta_bids, &delta_asks, 2, 101, 1001);
 
         // Best bid should now be 100.00
-        assert_eq!(
-            book.best_bid().unwrap(),
-            Price::from_f64(100.00, TICK_SIZE)
-        );
+        assert_eq!(book.best_bid().unwrap(), Price::from_f64(100.00, TICK_SIZE));
         assert_eq!(
             book.best_bid_qty(),
             Quantity::from_f64(5.000, LOT_SIZE_RECIP)
@@ -567,10 +559,7 @@ mod tests {
         book.apply_snapshot(&bids, &asks, 1, 100, 1000);
 
         // Verify best bid is 100.00
-        assert_eq!(
-            book.best_bid().unwrap(),
-            Price::from_f64(100.00, TICK_SIZE)
-        );
+        assert_eq!(book.best_bid().unwrap(), Price::from_f64(100.00, TICK_SIZE));
 
         // Delta: remove the best bid by setting qty to "0"
         let delta_bids = vec![level("100.00", "0")];
@@ -578,10 +567,7 @@ mod tests {
         book.apply_delta(&delta_bids, &delta_asks, 2, 101, 1001);
 
         // Best bid should now scan to next level: 99.90
-        assert_eq!(
-            book.best_bid().unwrap(),
-            Price::from_f64(99.90, TICK_SIZE)
-        );
+        assert_eq!(book.best_bid().unwrap(), Price::from_f64(99.90, TICK_SIZE));
 
         // The removed level should have zero quantity
         assert_eq!(
@@ -597,25 +583,13 @@ mod tests {
         book.apply_snapshot(&bids, &asks, 1, 100, 1000);
 
         // Apply a second, different snapshot
-        let bids2 = vec![
-            level("200.00", "10.000"),
-            level("199.90", "20.000"),
-        ];
-        let asks2 = vec![
-            level("200.10", "15.000"),
-            level("200.20", "25.000"),
-        ];
+        let bids2 = vec![level("200.00", "10.000"), level("199.90", "20.000")];
+        let asks2 = vec![level("200.10", "15.000"), level("200.20", "25.000")];
         book.apply_snapshot(&bids2, &asks2, 2, 200, 2000);
 
         // Best bid/ask should reflect the NEW snapshot
-        assert_eq!(
-            book.best_bid().unwrap(),
-            Price::from_f64(200.00, TICK_SIZE)
-        );
-        assert_eq!(
-            book.best_ask().unwrap(),
-            Price::from_f64(200.10, TICK_SIZE)
-        );
+        assert_eq!(book.best_bid().unwrap(), Price::from_f64(200.00, TICK_SIZE));
+        assert_eq!(book.best_ask().unwrap(), Price::from_f64(200.10, TICK_SIZE));
 
         // Old levels should not exist (quantity = 0)
         assert_eq!(
@@ -641,26 +615,14 @@ mod tests {
         book.apply_snapshot(&bids, &asks, 5, 500, 5000);
 
         // Server restart: u=1 snapshot replaces everything
-        let bids2 = vec![
-            level("100.50", "8.000"),
-            level("100.40", "9.000"),
-        ];
-        let asks2 = vec![
-            level("100.60", "7.000"),
-            level("100.70", "6.000"),
-        ];
+        let bids2 = vec![level("100.50", "8.000"), level("100.40", "9.000")];
+        let asks2 = vec![level("100.60", "7.000"), level("100.70", "6.000")];
         // u=1 indicates server restart
         book.apply_snapshot(&bids2, &asks2, 1, 600, 6000);
 
         assert!(book.is_initialized());
-        assert_eq!(
-            book.best_bid().unwrap(),
-            Price::from_f64(100.50, TICK_SIZE)
-        );
-        assert_eq!(
-            book.best_ask().unwrap(),
-            Price::from_f64(100.60, TICK_SIZE)
-        );
+        assert_eq!(book.best_bid().unwrap(), Price::from_f64(100.50, TICK_SIZE));
+        assert_eq!(book.best_ask().unwrap(), Price::from_f64(100.60, TICK_SIZE));
 
         // Old levels are gone
         assert_eq!(

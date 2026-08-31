@@ -1,4 +1,4 @@
-use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::config::settings::LoggingConfig;
 
@@ -14,8 +14,8 @@ use crate::config::settings::LoggingConfig;
 /// the non-blocking writer.
 pub fn init_logging(config: &LoggingConfig) -> Option<tracing_appender::non_blocking::WorkerGuard> {
     // Build env filter: prefer RUST_LOG env var, fall back to config
-    let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new(&config.level));
+    let env_filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&config.level));
 
     // Console layer: human-readable output
     let console_layer = fmt::layer()
@@ -31,9 +31,7 @@ pub fn init_logging(config: &LoggingConfig) -> Option<tracing_appender::non_bloc
         let file_appender = tracing_appender::rolling::daily(&config.log_dir, "hft_v2.log");
         let (non_blocking, worker_guard) = tracing_appender::non_blocking(file_appender);
 
-        let json_layer = fmt::layer()
-            .json()
-            .with_writer(non_blocking);
+        let json_layer = fmt::layer().json().with_writer(non_blocking);
 
         (Some(json_layer), Some(worker_guard))
     } else {

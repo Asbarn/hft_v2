@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 use crate::core::tick::OrderIdGenerator;
 use crate::core::types::{Price, Quantity, Side, Timestamp};
@@ -151,8 +151,7 @@ impl ExecutionEngine {
                     "Order submitted and acknowledged"
                 );
 
-                self.active_orders
-                    .insert(order_link_id.clone(), order);
+                self.active_orders.insert(order_link_id.clone(), order);
                 Ok(order_link_id)
             }
             Err(e) => {
@@ -182,10 +181,7 @@ impl ExecutionEngine {
             .ok_or_else(|| anyhow!("Order not found: {}", order_link_id))?;
 
         if !order.state.is_active() {
-            return Err(anyhow!(
-                "Order {} is not in active state",
-                order_link_id
-            ));
+            return Err(anyhow!("Order {} is not in active state", order_link_id));
         }
 
         if !self.cancel_limiter.try_acquire() {
@@ -240,10 +236,7 @@ impl ExecutionEngine {
             .ok_or_else(|| anyhow!("Order not found: {}", order_link_id))?;
 
         if !order.state.is_active() {
-            return Err(anyhow!(
-                "Order {} is not in active state",
-                order_link_id
-            ));
+            return Err(anyhow!("Order {} is not in active state", order_link_id));
         }
 
         if !self.amend_limiter.try_acquire() {
@@ -301,13 +294,11 @@ impl ExecutionEngine {
 
     /// Get a reference to an order by its order_link_id.
     pub fn get_order(&self, order_link_id: &str) -> Option<&Order> {
-        self.active_orders
-            .get(order_link_id)
-            .or_else(|| {
-                self.completed_orders
-                    .iter()
-                    .find(|o| o.order_link_id == order_link_id)
-            })
+        self.active_orders.get(order_link_id).or_else(|| {
+            self.completed_orders
+                .iter()
+                .find(|o| o.order_link_id == order_link_id)
+        })
     }
 
     /// Get all active orders.
@@ -404,15 +395,7 @@ mod tests {
             "secret".to_string(),
             5000,
         );
-        let engine = ExecutionEngine::new(
-            client,
-            "BTCUSDT".to_string(),
-            0.01,
-            0.001,
-            10,
-            10,
-            20,
-        );
+        let engine = ExecutionEngine::new(client, "BTCUSDT".to_string(), 0.01, 0.001, 10, 10, 20);
         assert_eq!(engine.active_order_count(), 0);
         assert_eq!(engine.completed_order_count(), 0);
         assert!(engine.get_order("nonexistent").is_none());

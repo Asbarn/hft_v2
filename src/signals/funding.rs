@@ -94,7 +94,9 @@ mod tests {
         let rate = monitor.funding_rate().expect("should have funding rate");
         assert!((rate - 0.0001).abs() < f64::EPSILON);
 
-        let time = monitor.next_funding_time().expect("should have funding time");
+        let time = monitor
+            .next_funding_time()
+            .expect("should have funding time");
         assert_eq!(time, 1672329600000);
     }
 }

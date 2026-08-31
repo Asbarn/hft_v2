@@ -92,10 +92,8 @@ impl OfiEstimator {
                 let tick_raw_ofi = delta_bid - delta_ask;
 
                 // Compute single-tick log-OFI (replace qty with ln(1+qty))
-                let log_delta_bid =
-                    Self::compute_log_delta_bid(pb, pq_b, bid_price, bid_qty);
-                let log_delta_ask =
-                    Self::compute_log_delta_ask(pa, pq_a, ask_price, ask_qty);
+                let log_delta_bid = Self::compute_log_delta_bid(pb, pq_b, bid_price, bid_qty);
+                let log_delta_ask = Self::compute_log_delta_ask(pa, pq_a, ask_price, ask_qty);
                 let tick_log_ofi = log_delta_bid - log_delta_ask;
 
                 // Push into rolling windows and update running sums
@@ -132,12 +130,7 @@ impl OfiEstimator {
     /// - Price retreated (bid_price < prev): delta_bid = -prev_bid_qty
     /// - Price same: delta_bid = bid_qty - prev_bid_qty
     #[inline]
-    fn compute_delta_bid(
-        prev_price: i64,
-        prev_qty: u64,
-        cur_price: i64,
-        cur_qty: u64,
-    ) -> f64 {
+    fn compute_delta_bid(prev_price: i64, prev_qty: u64, cur_price: i64, cur_qty: u64) -> f64 {
         if cur_price > prev_price {
             cur_qty as f64
         } else if cur_price < prev_price {
@@ -152,12 +145,7 @@ impl OfiEstimator {
     /// - Price retreated (ask_price > prev): delta_ask = -prev_ask_qty
     /// - Price same: delta_ask = ask_qty - prev_ask_qty
     #[inline]
-    fn compute_delta_ask(
-        prev_price: i64,
-        prev_qty: u64,
-        cur_price: i64,
-        cur_qty: u64,
-    ) -> f64 {
+    fn compute_delta_ask(prev_price: i64, prev_qty: u64, cur_price: i64, cur_qty: u64) -> f64 {
         if cur_price < prev_price {
             cur_qty as f64
         } else if cur_price > prev_price {
@@ -169,12 +157,7 @@ impl OfiEstimator {
 
     /// Log-OFI bid delta using ln(1+qty) instead of raw qty.
     #[inline]
-    fn compute_log_delta_bid(
-        prev_price: i64,
-        prev_qty: u64,
-        cur_price: i64,
-        cur_qty: u64,
-    ) -> f64 {
+    fn compute_log_delta_bid(prev_price: i64, prev_qty: u64, cur_price: i64, cur_qty: u64) -> f64 {
         let cur_log = (1.0 + cur_qty as f64).ln();
         let prev_log = (1.0 + prev_qty as f64).ln();
         if cur_price > prev_price {
@@ -188,12 +171,7 @@ impl OfiEstimator {
 
     /// Log-OFI ask delta using ln(1+qty) instead of raw qty.
     #[inline]
-    fn compute_log_delta_ask(
-        prev_price: i64,
-        prev_qty: u64,
-        cur_price: i64,
-        cur_qty: u64,
-    ) -> f64 {
+    fn compute_log_delta_ask(prev_price: i64, prev_qty: u64, cur_price: i64, cur_qty: u64) -> f64 {
         let cur_log = (1.0 + cur_qty as f64).ln();
         let prev_log = (1.0 + prev_qty as f64).ln();
         if cur_price < prev_price {
@@ -225,7 +203,10 @@ mod tests {
         // Ask stays same -> delta_ask = ask_qty - prev_ask_qty = 200 - 200 = 0
         // OFI = 150 - 0 = 150 (positive)
         let (raw, _log) = ofi.update(1001, 150, 1001, 200).unwrap();
-        assert!(raw > 0.0, "bid improvement should yield positive OFI, got {raw}");
+        assert!(
+            raw > 0.0,
+            "bid improvement should yield positive OFI, got {raw}"
+        );
         assert_eq!(raw, 150.0);
     }
 
@@ -292,7 +273,10 @@ mod tests {
         // Ask stays same -> delta_ask = 0
         // OFI = -100 - 0 = -100 (negative)
         let (raw, _log) = ofi.update(999, 50, 1001, 200).unwrap();
-        assert!(raw < 0.0, "bid retreat should yield negative OFI, got {raw}");
+        assert!(
+            raw < 0.0,
+            "bid retreat should yield negative OFI, got {raw}"
+        );
         assert_eq!(raw, -100.0);
     }
 
@@ -316,8 +300,10 @@ mod tests {
         // Raw: delta_bid = 1_000_000 (new bid qty)
         // Log: delta_bid = ln(1 + 1_000_000) ~ 13.82
         let (raw, log) = ofi.update(1001, 1_000_000, 1001, 200).unwrap();
-        assert!(raw.abs() > log.abs(),
-            "log-OFI should dampen extreme sizes: raw={raw}, log={log}");
+        assert!(
+            raw.abs() > log.abs(),
+            "log-OFI should dampen extreme sizes: raw={raw}, log={log}"
+        );
         assert!(raw > 0.0);
         assert!(log > 0.0);
     }

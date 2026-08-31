@@ -1,8 +1,8 @@
-pub mod quote_manager;
 pub mod hot_path;
 pub mod latency;
-pub mod state;
+pub mod quote_manager;
 pub mod recovery;
+pub mod state;
 
 pub use quote_manager::QuoteManager;
 
@@ -10,20 +10,20 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use tokio::time::{interval, Duration};
+use tokio::time::{Duration, interval};
 
 use crate::book::book::ArrayOrderBook;
 use crate::book::metrics::BookMetrics;
-use crate::config::settings::Config;
 use crate::config::Credentials;
+use crate::config::settings::Config;
 use crate::core::types::{Price, Quantity, Side};
 use crate::execution::engine::ExecutionEngine;
 use crate::execution::reconciliation::Reconciler;
 use crate::execution::rest_client::BybitRestClient;
 use crate::feed::health::FeedHealthMonitor;
 use crate::feed::private_ws::OrderUpdate;
-use crate::feed::trade_buffer::{Trade, TradeBuffer};
 use crate::feed::ticker_state::TickerState;
+use crate::feed::trade_buffer::{Trade, TradeBuffer};
 use crate::paper::PaperExecutionEngine;
 use crate::paper::trade_log::{TradeLogEntry, TradeLogger};
 use crate::risk::kill_switch::KillSwitch;
@@ -88,7 +88,12 @@ pub async fn run_execution_consumer(
             config.execution.cancel_rate_limit,
         ));
 
-        quote_manager = Some(QuoteManager::new(symbol.clone(), tick_size, lot_size, config.symbol.min_order_notional));
+        quote_manager = Some(QuoteManager::new(
+            symbol.clone(),
+            tick_size,
+            lot_size,
+            config.symbol.min_order_notional,
+        ));
 
         let mut recon = Reconciler::new(config.execution.reconciliation_interval_secs, lot_size);
 
@@ -203,11 +208,10 @@ pub async fn run_execution_consumer(
                             }
                         }
                         hot_path::QuoteCommandType::CancelAll => {
-                            if let Some(ref rc) = rest_client {
-                                if let Err(e) = rc.cancel_all_orders(&symbol).await {
+                            if let Some(ref rc) = rest_client
+                                && let Err(e) = rc.cancel_all_orders(&symbol).await {
                                     tracing::error!(error = %e, "[exec] Failed to cancel all orders");
                                 }
-                            }
                         }
                     }
                 }
@@ -318,7 +322,9 @@ pub async fn run_execution_consumer(
 /// daily loss, price velocity) or an unrecoverable error occurs.
 ///
 /// DEPRECATED: Use strategy_hot_loop + run_execution_consumer for Phase 6+ architecture.
-#[deprecated(note = "Use strategy_hot_loop + run_execution_consumer for Phase 6+ SPSC architecture")]
+#[deprecated(
+    note = "Use strategy_hot_loop + run_execution_consumer for Phase 6+ SPSC architecture"
+)]
 #[allow(clippy::too_many_arguments)]
 pub async fn run_strategy_loop(
     config: &Config,
@@ -393,7 +399,10 @@ pub async fn run_strategy_loop(
         ));
 
         let date_str = chrono_date_string();
-        let log_path = format!("{}/paper_trades_{}.jsonl", config.paper.trade_log_dir, date_str);
+        let log_path = format!(
+            "{}/paper_trades_{}.jsonl",
+            config.paper.trade_log_dir, date_str
+        );
         match TradeLogger::new(Path::new(&log_path)) {
             Ok(logger) => {
                 tracing::info!(path = %log_path, "Paper trade logger initialized");
@@ -433,7 +442,12 @@ pub async fn run_strategy_loop(
             config.execution.cancel_rate_limit,
         ));
 
-        quote_manager = Some(QuoteManager::new(symbol.clone(), tick_size, lot_size, config.symbol.min_order_notional));
+        quote_manager = Some(QuoteManager::new(
+            symbol.clone(),
+            tick_size,
+            lot_size,
+            config.symbol.min_order_notional,
+        ));
 
         let mut recon = Reconciler::new(config.execution.reconciliation_interval_secs, lot_size);
 
@@ -483,7 +497,9 @@ pub async fn run_strategy_loop(
 
     // Set up intervals
     let mut tick_interval = interval(Duration::from_millis(config.strategy.tick_interval_ms));
-    let mut stats_interval = interval(Duration::from_secs(config.observability.stats_interval_secs));
+    let mut stats_interval = interval(Duration::from_secs(
+        config.observability.stats_interval_secs,
+    ));
 
     // Track state for stats display
     let mut last_mid_price: Option<Price> = None;

@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use futures_util::{SinkExt, StreamExt};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
@@ -70,8 +70,8 @@ fn build_auth_message(api_key: &str, api_secret: &str) -> String {
     let expires = crate::feed::clock::server_time_ms() + 60_000;
 
     let sign_str = format!("GET/realtime{}", expires);
-    let mut mac = HmacSha256::new_from_slice(api_secret.as_bytes())
-        .expect("HMAC can take key of any size");
+    let mut mac =
+        HmacSha256::new_from_slice(api_secret.as_bytes()).expect("HMAC can take key of any size");
     mac.update(sign_str.as_bytes());
     let signature = hex::encode(mac.finalize().into_bytes());
 

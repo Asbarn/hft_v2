@@ -136,8 +136,13 @@ mod tests {
 
         // Place buy order at tick 1000, now=500, latency=100 -> eligible_at=600
         book.place_order(
-            "p0".into(), Side::Buy, Price::from_ticks(1000),
-            Quantity::from_raw(10), 0, 500, 100,
+            "p0".into(),
+            Side::Buy,
+            Price::from_ticks(1000),
+            Quantity::from_raw(10),
+            0,
+            500,
+            100,
         );
 
         // Trade at matching price, but now_ms=550 < eligible_at=600
@@ -155,8 +160,13 @@ mod tests {
 
         // Place buy order with queue_ahead=100, fill_prob=0.5 -> threshold=200
         book.place_order(
-            "p0".into(), Side::Buy, Price::from_ticks(1000),
-            Quantity::from_raw(10), 100, 0, 100,
+            "p0".into(),
+            Side::Buy,
+            Price::from_ticks(1000),
+            Quantity::from_raw(10),
+            100,
+            0,
+            100,
         );
 
         // Trade enough volume to exceed threshold (201 > 200)
@@ -178,8 +188,13 @@ mod tests {
 
         // Place buy order with queue_ahead=100, threshold=200
         book.place_order(
-            "p0".into(), Side::Buy, Price::from_ticks(1000),
-            Quantity::from_raw(10), 100, 0, 100,
+            "p0".into(),
+            Side::Buy,
+            Price::from_ticks(1000),
+            Quantity::from_raw(10),
+            100,
+            0,
+            100,
         );
 
         // Trade only 150 lots -- not enough (150 <= 200)
@@ -196,7 +211,15 @@ mod tests {
         // p=0.5 requires 2x volume
         let sim_half = FillSimulator::new(0.5, 0);
         let mut book = ShadowOrderBook::new();
-        book.place_order("p0".into(), Side::Buy, Price::from_ticks(1000), Quantity::from_raw(1), 100, 0, 0);
+        book.place_order(
+            "p0".into(),
+            Side::Buy,
+            Price::from_ticks(1000),
+            Quantity::from_raw(1),
+            100,
+            0,
+            0,
+        );
         let trades = vec![make_trade(1000, 201, Side::Sell, 1)];
         let fills = sim_half.check_fills(&mut book, &trades, 1);
         assert_eq!(fills.len(), 1, "p=0.5 should fill at 201 > 200");
@@ -204,7 +227,15 @@ mod tests {
         // p=0.33 requires ~3x volume (threshold = 100/0.33 = 303)
         let sim_third = FillSimulator::new(0.33, 0);
         let mut book2 = ShadowOrderBook::new();
-        book2.place_order("p1".into(), Side::Buy, Price::from_ticks(1000), Quantity::from_raw(1), 100, 0, 0);
+        book2.place_order(
+            "p1".into(),
+            Side::Buy,
+            Price::from_ticks(1000),
+            Quantity::from_raw(1),
+            100,
+            0,
+            0,
+        );
 
         // 300 should NOT fill (300 <= 303)
         let trades2 = vec![make_trade(1000, 300, Side::Sell, 1)];
@@ -214,7 +245,11 @@ mod tests {
         // 304 should fill
         let trades3 = vec![make_trade(1000, 4, Side::Sell, 2)];
         let fills3 = sim_third.check_fills(&mut book2, &trades3, 2);
-        assert_eq!(fills3.len(), 1, "p=0.33 should fill at cumulative 304 > 303");
+        assert_eq!(
+            fills3.len(),
+            1,
+            "p=0.33 should fill at cumulative 304 > 303"
+        );
     }
 
     #[test]
@@ -223,8 +258,24 @@ mod tests {
         let mut book = ShadowOrderBook::new();
 
         // Two orders at different prices
-        book.place_order("b0".into(), Side::Buy, Price::from_ticks(100), Quantity::from_raw(1), 50, 0, 0);
-        book.place_order("b1".into(), Side::Buy, Price::from_ticks(99), Quantity::from_raw(1), 30, 0, 0);
+        book.place_order(
+            "b0".into(),
+            Side::Buy,
+            Price::from_ticks(100),
+            Quantity::from_raw(1),
+            50,
+            0,
+            0,
+        );
+        book.place_order(
+            "b1".into(),
+            Side::Buy,
+            Price::from_ticks(99),
+            Quantity::from_raw(1),
+            30,
+            0,
+            0,
+        );
 
         // Trade at price 100 -- only affects b0
         let trades = vec![make_trade(100, 51, Side::Sell, 1)];
@@ -234,7 +285,11 @@ mod tests {
         assert_eq!(fills[0].order_id, "b0");
         assert_eq!(book.orders().len(), 1, "Only b1 should remain");
         assert_eq!(book.orders()[0].id, "b1");
-        assert_eq!(book.orders()[0].cum_traded_at_level, 0, "b1 should be unaffected");
+        assert_eq!(
+            book.orders()[0].cum_traded_at_level,
+            0,
+            "b1 should be unaffected"
+        );
     }
 
     #[test]
@@ -242,7 +297,15 @@ mod tests {
         let sim = FillSimulator::new(1.0, 0);
         let mut book = ShadowOrderBook::new();
 
-        book.place_order("s0".into(), Side::Sell, Price::from_ticks(110), Quantity::from_raw(5), 20, 0, 0);
+        book.place_order(
+            "s0".into(),
+            Side::Sell,
+            Price::from_ticks(110),
+            Quantity::from_raw(5),
+            20,
+            0,
+            0,
+        );
 
         // Buy trade at the sell order's price
         let trades = vec![make_trade(110, 21, Side::Buy, 1)];
@@ -257,7 +320,15 @@ mod tests {
         let sim = FillSimulator::new(1.0, 0);
         let mut book = ShadowOrderBook::new();
 
-        book.place_order("b0".into(), Side::Buy, Price::from_ticks(100), Quantity::from_raw(1), 100, 0, 0);
+        book.place_order(
+            "b0".into(),
+            Side::Buy,
+            Price::from_ticks(100),
+            Quantity::from_raw(1),
+            100,
+            0,
+            0,
+        );
 
         // First batch: 60 lots (not enough)
         let trades1 = vec![make_trade(100, 60, Side::Sell, 1)];

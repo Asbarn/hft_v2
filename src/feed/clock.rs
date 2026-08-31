@@ -76,11 +76,7 @@ mod tests {
         let server = server_time_ms();
 
         // Should be within 1ms of each other
-        let diff = if server > local {
-            server - local
-        } else {
-            local - server
-        };
+        let diff = server.abs_diff(local);
         assert!(
             diff < 10,
             "server_time_ms() with zero offset should be close to local time, diff={}ms",

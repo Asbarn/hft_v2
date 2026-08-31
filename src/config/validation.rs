@@ -63,8 +63,7 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
         "feed.raw_log_dir must not be empty"
     );
     ensure!(
-        config.feed.metrics_log_interval_secs >= 1
-            && config.feed.metrics_log_interval_secs <= 60,
+        config.feed.metrics_log_interval_secs >= 1 && config.feed.metrics_log_interval_secs <= 60,
         "feed.metrics_log_interval_secs must be 1-60, got {}",
         config.feed.metrics_log_interval_secs
     );
@@ -230,8 +229,7 @@ pub fn validate(config: &Config) -> anyhow::Result<()> {
             mc.reduce_limits_im_rate
         );
         ensure!(
-            mc.cancel_unwind_im_rate >= mc.reduce_limits_im_rate
-                && mc.cancel_unwind_im_rate <= 1.0,
+            mc.cancel_unwind_im_rate >= mc.reduce_limits_im_rate && mc.cancel_unwind_im_rate <= 1.0,
             "risk.margin.cancel_unwind_im_rate must be in [{}, 1.0], got {}",
             mc.reduce_limits_im_rate,
             mc.cancel_unwind_im_rate
@@ -455,7 +453,8 @@ mod tests {
         config.exchange.recv_window_ms = 500;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string().contains("recv_window_ms must be 1000-10000"),
+            err.to_string()
+                .contains("recv_window_ms must be 1000-10000"),
             "unexpected error: {err}"
         );
     }
@@ -466,7 +465,8 @@ mod tests {
         config.exchange.recv_window_ms = 20000;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string().contains("recv_window_ms must be 1000-10000"),
+            err.to_string()
+                .contains("recv_window_ms must be 1000-10000"),
             "unexpected error: {err}"
         );
     }
@@ -508,7 +508,11 @@ mod tests {
     fn test_config_load_from_file() {
         // Load the actual config.toml from the project root
         let config = Config::load("config.toml");
-        assert!(config.is_ok(), "Failed to load config.toml: {:?}", config.err());
+        assert!(
+            config.is_ok(),
+            "Failed to load config.toml: {:?}",
+            config.err()
+        );
         let config = config.unwrap();
         assert_eq!(config.symbol.name, "1000PEPEUSDT");
         assert!((config.symbol.tick_size - 0.0000010).abs() < 1e-12);
@@ -581,8 +585,7 @@ mod tests {
         config.execution.create_rate_limit = 0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("create_rate_limit must be 1-100"),
+            err.to_string().contains("create_rate_limit must be 1-100"),
             "unexpected error: {err}"
         );
     }
@@ -593,8 +596,7 @@ mod tests {
         config.execution.cancel_rate_limit = 200;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("cancel_rate_limit must be 1-100"),
+            err.to_string().contains("cancel_rate_limit must be 1-100"),
             "unexpected error: {err}"
         );
     }
@@ -691,8 +693,7 @@ mod tests {
         config.strategy.half_spread_ticks = 0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("half_spread_ticks must be > 0"),
+            err.to_string().contains("half_spread_ticks must be > 0"),
             "unexpected error: {err}"
         );
     }
@@ -703,8 +704,7 @@ mod tests {
         config.strategy.min_spread_ticks = 0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("min_spread_ticks must be > 0"),
+            err.to_string().contains("min_spread_ticks must be > 0"),
             "unexpected error: {err}"
         );
     }
@@ -728,8 +728,7 @@ mod tests {
         config.strategy.order_qty_lots = 0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("order_qty_lots must be > 0"),
+            err.to_string().contains("order_qty_lots must be > 0"),
             "unexpected error: {err}"
         );
     }
@@ -740,8 +739,7 @@ mod tests {
         config.strategy.max_position_lots = 0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("max_position_lots must be > 0"),
+            err.to_string().contains("max_position_lots must be > 0"),
             "unexpected error: {err}"
         );
     }
@@ -776,8 +774,7 @@ mod tests {
         config.strategy.tick_interval_ms = 10;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("tick_interval_ms must be 50-1000"),
+            err.to_string().contains("tick_interval_ms must be 50-1000"),
             "unexpected error: {err}"
         );
     }
@@ -788,8 +785,7 @@ mod tests {
         config.strategy.tick_interval_ms = 2000;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("tick_interval_ms must be 50-1000"),
+            err.to_string().contains("tick_interval_ms must be 50-1000"),
             "unexpected error: {err}"
         );
     }
@@ -826,7 +822,8 @@ mod tests {
         config.strategy.avellaneda_stoikov = None;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string().contains("avellaneda_stoikov section is required"),
+            err.to_string()
+                .contains("avellaneda_stoikov section is required"),
             "unexpected error: {err}"
         );
     }
@@ -834,10 +831,16 @@ mod tests {
     #[test]
     fn test_as_gamma_base_zero_fails() {
         let mut config = valid_as_config();
-        config.strategy.avellaneda_stoikov.as_mut().unwrap().gamma_base = 0.0;
+        config
+            .strategy
+            .avellaneda_stoikov
+            .as_mut()
+            .unwrap()
+            .gamma_base = 0.0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string().contains("gamma_base must be in (0.0, 10.0]"),
+            err.to_string()
+                .contains("gamma_base must be in (0.0, 10.0]"),
             "unexpected error: {err}"
         );
     }
@@ -845,10 +848,16 @@ mod tests {
     #[test]
     fn test_as_gamma_base_too_high_fails() {
         let mut config = valid_as_config();
-        config.strategy.avellaneda_stoikov.as_mut().unwrap().gamma_base = 11.0;
+        config
+            .strategy
+            .avellaneda_stoikov
+            .as_mut()
+            .unwrap()
+            .gamma_base = 11.0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string().contains("gamma_base must be in (0.0, 10.0]"),
+            err.to_string()
+                .contains("gamma_base must be in (0.0, 10.0]"),
             "unexpected error: {err}"
         );
     }
@@ -856,10 +865,16 @@ mod tests {
     #[test]
     fn test_as_max_spread_ticks_too_high_fails() {
         let mut config = valid_as_config();
-        config.strategy.avellaneda_stoikov.as_mut().unwrap().max_spread_ticks = 1001.0;
+        config
+            .strategy
+            .avellaneda_stoikov
+            .as_mut()
+            .unwrap()
+            .max_spread_ticks = 1001.0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string().contains("max_spread_ticks must be in (0.0, 1000.0]"),
+            err.to_string()
+                .contains("max_spread_ticks must be in (0.0, 1000.0]"),
             "unexpected error: {err}"
         );
     }
@@ -867,10 +882,16 @@ mod tests {
     #[test]
     fn test_as_ofi_skew_factor_too_high_fails() {
         let mut config = valid_as_config();
-        config.strategy.avellaneda_stoikov.as_mut().unwrap().ofi_skew_factor = 11.0;
+        config
+            .strategy
+            .avellaneda_stoikov
+            .as_mut()
+            .unwrap()
+            .ofi_skew_factor = 11.0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string().contains("ofi_skew_factor must be in [0.0, 10.0]"),
+            err.to_string()
+                .contains("ofi_skew_factor must be in [0.0, 10.0]"),
             "unexpected error: {err}"
         );
     }
@@ -878,10 +899,16 @@ mod tests {
     #[test]
     fn test_as_flatten_threshold_too_high_fails() {
         let mut config = valid_as_config();
-        config.strategy.avellaneda_stoikov.as_mut().unwrap().flatten_threshold = 0.6;
+        config
+            .strategy
+            .avellaneda_stoikov
+            .as_mut()
+            .unwrap()
+            .flatten_threshold = 0.6;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string().contains("flatten_threshold must be in [0.0, 0.5]"),
+            err.to_string()
+                .contains("flatten_threshold must be in [0.0, 0.5]"),
             "unexpected error: {err}"
         );
     }
@@ -889,10 +916,16 @@ mod tests {
     #[test]
     fn test_as_flatten_factor_too_high_fails() {
         let mut config = valid_as_config();
-        config.strategy.avellaneda_stoikov.as_mut().unwrap().flatten_factor = 101.0;
+        config
+            .strategy
+            .avellaneda_stoikov
+            .as_mut()
+            .unwrap()
+            .flatten_factor = 101.0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string().contains("flatten_factor must be in [0.0, 100.0]"),
+            err.to_string()
+                .contains("flatten_factor must be in [0.0, 100.0]"),
             "unexpected error: {err}"
         );
     }
@@ -900,10 +933,16 @@ mod tests {
     #[test]
     fn test_as_kappa_update_interval_too_low_fails() {
         let mut config = valid_as_config();
-        config.strategy.avellaneda_stoikov.as_mut().unwrap().kappa_update_interval_secs = 0;
+        config
+            .strategy
+            .avellaneda_stoikov
+            .as_mut()
+            .unwrap()
+            .kappa_update_interval_secs = 0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string().contains("kappa_update_interval_secs must be in [1, 300]"),
+            err.to_string()
+                .contains("kappa_update_interval_secs must be in [1, 300]"),
             "unexpected error: {err}"
         );
     }
@@ -911,10 +950,16 @@ mod tests {
     #[test]
     fn test_as_kappa_update_interval_too_high_fails() {
         let mut config = valid_as_config();
-        config.strategy.avellaneda_stoikov.as_mut().unwrap().kappa_update_interval_secs = 301;
+        config
+            .strategy
+            .avellaneda_stoikov
+            .as_mut()
+            .unwrap()
+            .kappa_update_interval_secs = 301;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string().contains("kappa_update_interval_secs must be in [1, 300]"),
+            err.to_string()
+                .contains("kappa_update_interval_secs must be in [1, 300]"),
             "unexpected error: {err}"
         );
     }
@@ -922,10 +967,16 @@ mod tests {
     #[test]
     fn test_as_kappa_min_zero_fails() {
         let mut config = valid_as_config();
-        config.strategy.avellaneda_stoikov.as_mut().unwrap().kappa_min = 0.0;
+        config
+            .strategy
+            .avellaneda_stoikov
+            .as_mut()
+            .unwrap()
+            .kappa_min = 0.0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string().contains("kappa_min must be in (0.0, 100.0]"),
+            err.to_string()
+                .contains("kappa_min must be in (0.0, 100.0]"),
             "unexpected error: {err}"
         );
     }
@@ -933,10 +984,16 @@ mod tests {
     #[test]
     fn test_as_kappa_min_too_high_fails() {
         let mut config = valid_as_config();
-        config.strategy.avellaneda_stoikov.as_mut().unwrap().kappa_min = 101.0;
+        config
+            .strategy
+            .avellaneda_stoikov
+            .as_mut()
+            .unwrap()
+            .kappa_min = 101.0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string().contains("kappa_min must be in (0.0, 100.0]"),
+            err.to_string()
+                .contains("kappa_min must be in (0.0, 100.0]"),
             "unexpected error: {err}"
         );
     }
@@ -949,7 +1006,10 @@ mod tests {
 
         // avellaneda_stoikov should pass
         let as_c = valid_as_config();
-        assert!(validate(&as_c).is_ok(), "avellaneda_stoikov should validate");
+        assert!(
+            validate(&as_c).is_ok(),
+            "avellaneda_stoikov should validate"
+        );
     }
 
     // --- Risk validation tests ---
@@ -972,8 +1032,7 @@ mod tests {
         config.risk.max_daily_loss_ticks = 0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("max_daily_loss_ticks must be > 0"),
+            err.to_string().contains("max_daily_loss_ticks must be > 0"),
             "unexpected error: {err}"
         );
     }
@@ -984,8 +1043,7 @@ mod tests {
         config.risk.max_order_size_lots = 0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("max_order_size_lots must be > 0"),
+            err.to_string().contains("max_order_size_lots must be > 0"),
             "unexpected error: {err}"
         );
     }
@@ -1058,8 +1116,7 @@ mod tests {
         config.observability.stats_interval_secs = 0;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("stats_interval_secs must be 1-60"),
+            err.to_string().contains("stats_interval_secs must be 1-60"),
             "unexpected error: {err}"
         );
     }
@@ -1070,8 +1127,7 @@ mod tests {
         config.observability.stats_interval_secs = 100;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("stats_interval_secs must be 1-60"),
+            err.to_string().contains("stats_interval_secs must be 1-60"),
             "unexpected error: {err}"
         );
     }
@@ -1136,8 +1192,7 @@ mod tests {
         config.signals.ewma_slow_lambda = 0.90;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("ewma_fast_lambda")
+            err.to_string().contains("ewma_fast_lambda")
                 && err.to_string().contains("must be less than"),
             "unexpected error: {err}"
         );
@@ -1150,8 +1205,7 @@ mod tests {
         config.signals.ewma_slow_lambda = 0.90;
         let err = validate(&config).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("ewma_fast_lambda")
+            err.to_string().contains("ewma_fast_lambda")
                 && err.to_string().contains("must be less than"),
             "unexpected error: {err}"
         );

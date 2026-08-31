@@ -6,9 +6,9 @@ use tokio::time::Duration;
 use hft_v2::book::book::ArrayOrderBook;
 use hft_v2::engine::state::PersistedState;
 use hft_v2::execution::rest_client::BybitRestClient;
-use hft_v2::feed::health::FeedHealthMonitor;
-use hft_v2::feed::private_ws::{connect_private_ws, OrderUpdate};
 use hft_v2::feed::TradeBuffer;
+use hft_v2::feed::health::FeedHealthMonitor;
+use hft_v2::feed::private_ws::{OrderUpdate, connect_private_ws};
 use hft_v2::risk::kill_switch::KillSwitch;
 use hft_v2::risk::margin_monitor::WalletData;
 
@@ -25,10 +25,7 @@ async fn main() -> Result<()> {
 
     // 4. Log startup info
     config.log_startup_info(creds.has_keys());
-    tracing::info!(
-        has_api_key = creds.has_keys(),
-        "Credentials loaded"
-    );
+    tracing::info!(has_api_key = creds.has_keys(), "Credentials loaded");
 
     // 5. Sync clock with Bybit
     match hft_v2::feed::clock::sync_clock(&config.exchange.rest_url).await {
@@ -175,7 +172,15 @@ async fn main() -> Result<()> {
     let initial_state = if !is_paper_mode {
         // Live mode: recover state from disk and reconcile with exchange
         let rc = rest_client_for_recovery.as_ref().unwrap();
-        match hft_v2::engine::recovery::recover_state(&config, rc, &symbol, config.symbol.lot_size, config.symbol.tick_size).await {
+        match hft_v2::engine::recovery::recover_state(
+            &config,
+            rc,
+            &symbol,
+            config.symbol.lot_size,
+            config.symbol.tick_size,
+        )
+        .await
+        {
             Ok(state) => {
                 tracing::info!(
                     position = state.position_lots,
@@ -198,18 +203,19 @@ async fn main() -> Result<()> {
     };
 
     // 14. DCP activation (live mode only, after private WS connects)
-    if !is_paper_mode && config.exchange.dcp_window_secs > 0 {
-        if let Some(ref rc) = rest_client_for_recovery {
-            match rc.set_dcp(config.exchange.dcp_window_secs).await {
-                Ok(()) => tracing::info!(
-                    window_secs = config.exchange.dcp_window_secs,
-                    "Bybit DCP configured"
-                ),
-                Err(e) => tracing::warn!(
-                    error = %e,
-                    "Failed to configure DCP (orders will NOT auto-cancel on disconnect)"
-                ),
-            }
+    if !is_paper_mode
+        && config.exchange.dcp_window_secs > 0
+        && let Some(ref rc) = rest_client_for_recovery
+    {
+        match rc.set_dcp(config.exchange.dcp_window_secs).await {
+            Ok(()) => tracing::info!(
+                window_secs = config.exchange.dcp_window_secs,
+                "Bybit DCP configured"
+            ),
+            Err(e) => tracing::warn!(
+                error = %e,
+                "Failed to configure DCP (orders will NOT auto-cancel on disconnect)"
+            ),
         }
     }
 
@@ -273,14 +279,13 @@ async fn main() -> Result<()> {
             tokio::time::sleep(Duration::from_millis(100)).await;
 
             // Step 3: Cancel all resting orders (REST, async) -- live mode only
-            if !is_paper_mode {
-                if let Some(ref rc) = rest_client_for_recovery {
+            if !is_paper_mode
+                && let Some(ref rc) = rest_client_for_recovery {
                     tracing::info!("Cancelling all resting orders");
                     if let Err(e) = rc.cancel_all_orders(&symbol).await {
                         tracing::error!(error = %e, "Failed to cancel orders during shutdown");
                     }
                 }
-            }
 
             // Step 4: Wait for strategy thread to join (with 3-second timeout)
             //   strategy_hot_loop exits quickly after seeing kill switch,

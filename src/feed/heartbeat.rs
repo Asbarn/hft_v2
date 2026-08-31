@@ -1,5 +1,5 @@
 use futures_util::SinkExt;
-use tokio::time::{interval, Duration};
+use tokio::time::{Duration, interval};
 use tokio_tungstenite::tungstenite::protocol::Message;
 
 /// Send heartbeat pings every 20 seconds on the given WebSocket sink.

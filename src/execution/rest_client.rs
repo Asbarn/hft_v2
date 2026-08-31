@@ -1,6 +1,6 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use hmac::{Hmac, Mac};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::Sha256;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -215,12 +215,7 @@ pub struct CancelAllItem {
 
 impl BybitRestClient {
     /// Create a new authenticated REST client.
-    pub fn new(
-        base_url: String,
-        api_key: String,
-        api_secret: String,
-        recv_window: u64,
-    ) -> Self {
+    pub fn new(base_url: String, api_key: String, api_secret: String, recv_window: u64) -> Self {
         Self {
             client: reqwest::Client::new(),
             base_url,
@@ -295,10 +290,7 @@ impl BybitRestClient {
     }
 
     /// Place a new order via POST /v5/order/create.
-    pub async fn place_order(
-        &self,
-        request: &PlaceOrderRequest,
-    ) -> Result<PlaceOrderResponse> {
+    pub async fn place_order(&self, request: &PlaceOrderRequest) -> Result<PlaceOrderResponse> {
         let timestamp = crate::feed::clock::server_time_ms();
         let body = serde_json::to_string(request)?;
         let signature = self.sign(timestamp, &body);
@@ -319,10 +311,7 @@ impl BybitRestClient {
     }
 
     /// Amend an existing order via POST /v5/order/amend.
-    pub async fn amend_order(
-        &self,
-        request: &AmendOrderRequest,
-    ) -> Result<AmendOrderResponse> {
+    pub async fn amend_order(&self, request: &AmendOrderRequest) -> Result<AmendOrderResponse> {
         let timestamp = crate::feed::clock::server_time_ms();
         let body = serde_json::to_string(request)?;
         let signature = self.sign(timestamp, &body);
@@ -343,10 +332,7 @@ impl BybitRestClient {
     }
 
     /// Cancel an order via POST /v5/order/cancel.
-    pub async fn cancel_order(
-        &self,
-        request: &CancelOrderRequest,
-    ) -> Result<CancelOrderResponse> {
+    pub async fn cancel_order(&self, request: &CancelOrderRequest) -> Result<CancelOrderResponse> {
         let timestamp = crate::feed::clock::server_time_ms();
         let body = serde_json::to_string(request)?;
         let signature = self.sign(timestamp, &body);
@@ -382,8 +368,7 @@ impl BybitRestClient {
             .send()
             .await?;
 
-        let result: PositionListResult =
-            Self::parse_response(resp, "get_positions").await?;
+        let result: PositionListResult = Self::parse_response(resp, "get_positions").await?;
         Ok(result.list)
     }
 
@@ -403,8 +388,7 @@ impl BybitRestClient {
             .send()
             .await?;
 
-        let result: OpenOrderListResult =
-            Self::parse_response(resp, "get_open_orders").await?;
+        let result: OpenOrderListResult = Self::parse_response(resp, "get_open_orders").await?;
         Ok(result.list)
     }
 
@@ -499,15 +483,15 @@ impl BybitRestClient {
                 continue;
             }
 
-            let cancelled_count =
-                serde_json::from_str::<ApiResponse<CancelAllResponse>>(&text)
-                    .map(|r| r.result.list.len())
-                    .unwrap_or(0);
+            let cancelled_count = serde_json::from_str::<ApiResponse<CancelAllResponse>>(&text)
+                .map(|r| r.result.list.len())
+                .unwrap_or(0);
 
             tracing::info!(
                 symbol = symbol,
                 cancelled_count = cancelled_count,
-                "All orders cancelled for {}", symbol
+                "All orders cancelled for {}",
+                symbol
             );
 
             return Ok(());
@@ -565,7 +549,10 @@ impl BybitRestClient {
 
         let resp = self
             .client
-            .get(format!("{}/v5/account/wallet-balance?{}", self.base_url, query))
+            .get(format!(
+                "{}/v5/account/wallet-balance?{}",
+                self.base_url, query
+            ))
             .header("X-BAPI-API-KEY", &self.api_key)
             .header("X-BAPI-TIMESTAMP", timestamp.to_string())
             .header("X-BAPI-SIGN", &signature)
@@ -573,8 +560,7 @@ impl BybitRestClient {
             .send()
             .await?;
 
-        let result: WalletBalanceResult =
-            Self::parse_response(resp, "get_wallet_balance").await?;
+        let result: WalletBalanceResult = Self::parse_response(resp, "get_wallet_balance").await?;
 
         let account = result
             .list
@@ -616,8 +602,7 @@ mod tests {
         // HMAC-SHA256(key="test_api_secret", msg=sign_str) -> hex
         let expected = {
             let sign_str = "1234567890test_api_key5000{\"symbol\":\"BTCUSDT\"}";
-            let mut mac = HmacSha256::new_from_slice(b"test_api_secret")
-                .expect("HMAC key");
+            let mut mac = HmacSha256::new_from_slice(b"test_api_secret").expect("HMAC key");
             mac.update(sign_str.as_bytes());
             hex::encode(mac.finalize().into_bytes())
         };

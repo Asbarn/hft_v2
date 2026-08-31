@@ -50,7 +50,10 @@ mod tests {
         book.apply_snapshot(&bids, &asks, 1, 100, 1000);
 
         let imb = compute_imbalance_n(&book, 5);
-        assert!(imb.abs() < 1e-10, "balanced book should have ~0 imbalance, got {imb}");
+        assert!(
+            imb.abs() < 1e-10,
+            "balanced book should have ~0 imbalance, got {imb}"
+        );
     }
 
     #[test]
@@ -73,11 +76,17 @@ mod tests {
         book.apply_snapshot(&bids, &asks, 1, 100, 1000);
 
         let imb = compute_imbalance_n(&book, 5);
-        assert!(imb > 0.0, "bid-heavy book should have positive imbalance, got {imb}");
+        assert!(
+            imb > 0.0,
+            "bid-heavy book should have positive imbalance, got {imb}"
+        );
         // sum_bid = 50_000 lots, sum_ask = 5_000 lots
         // imb = (50000-5000)/(50000+5000) = 45000/55000 = 0.8181...
         let expected = 45000.0 / 55000.0;
-        assert!((imb - expected).abs() < 1e-6, "expected {expected}, got {imb}");
+        assert!(
+            (imb - expected).abs() < 1e-6,
+            "expected {expected}, got {imb}"
+        );
     }
 
     #[test]
@@ -100,13 +109,19 @@ mod tests {
         book.apply_snapshot(&bids, &asks, 1, 100, 1000);
 
         let imb = compute_imbalance_n(&book, 5);
-        assert!(imb < 0.0, "ask-heavy book should have negative imbalance, got {imb}");
+        assert!(
+            imb < 0.0,
+            "ask-heavy book should have negative imbalance, got {imb}"
+        );
     }
 
     #[test]
     fn test_empty_book_zero() {
         let book = ArrayOrderBook::new(TICK_SIZE, LOT_SIZE);
         let imb = compute_imbalance_n(&book, 5);
-        assert!(imb.abs() < 1e-10, "empty book should have 0 imbalance, got {imb}");
+        assert!(
+            imb.abs() < 1e-10,
+            "empty book should have 0 imbalance, got {imb}"
+        );
     }
 }

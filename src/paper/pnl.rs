@@ -44,8 +44,8 @@ impl PnlTracker {
         let new_position = old_position + signed_qty;
 
         // Determine if this fill reduces the position (partially or fully)
-        let is_reducing = (old_position > 0 && signed_qty < 0)
-            || (old_position < 0 && signed_qty > 0);
+        let is_reducing =
+            (old_position > 0 && signed_qty < 0) || (old_position < 0 && signed_qty > 0);
 
         if is_reducing && old_position != 0 {
             // How many lots are closed (min of fill qty and existing position magnitude)
@@ -53,9 +53,8 @@ impl PnlTracker {
             let direction = if old_position > 0 { 1i64 } else { -1i64 };
 
             // Realized P&L: direction * (fill_price - avg_entry) * closed_qty
-            let pnl = direction
-                * (price_ticks - self.avg_entry_ticks.round() as i64)
-                * closed_qty as i64;
+            let pnl =
+                direction * (price_ticks - self.avg_entry_ticks.round() as i64) * closed_qty as i64;
             self.realized_pnl_ticks += pnl;
         }
 
@@ -65,14 +64,10 @@ impl PnlTracker {
         if new_position == 0 {
             // Flat -- reset entry price
             self.avg_entry_ticks = 0.0;
-        } else if (old_position > 0 && new_position < 0)
-            || (old_position < 0 && new_position > 0)
-        {
+        } else if (old_position > 0 && new_position < 0) || (old_position < 0 && new_position > 0) {
             // Position flipped -- new entry is the fill price
             self.avg_entry_ticks = price_ticks as f64;
-        } else if (old_position >= 0 && signed_qty > 0)
-            || (old_position <= 0 && signed_qty < 0)
-        {
+        } else if (old_position >= 0 && signed_qty > 0) || (old_position <= 0 && signed_qty < 0) {
             // Position increased (or first fill from flat) -- weighted average
             if old_position == 0 {
                 self.avg_entry_ticks = price_ticks as f64;
@@ -148,7 +143,7 @@ mod tests {
     #[test]
     fn test_buy_then_sell_realizes_pnl() {
         let mut pnl = PnlTracker::new();
-        pnl.on_fill(Side::Buy, 100, 10);  // buy 10 @ 100
+        pnl.on_fill(Side::Buy, 100, 10); // buy 10 @ 100
         pnl.on_fill(Side::Sell, 105, 10); // sell 10 @ 105
 
         assert_eq!(pnl.position(), 0);
@@ -172,7 +167,7 @@ mod tests {
     #[test]
     fn test_position_flip() {
         let mut pnl = PnlTracker::new();
-        pnl.on_fill(Side::Buy, 100, 10);  // long 10 @ 100
+        pnl.on_fill(Side::Buy, 100, 10); // long 10 @ 100
         pnl.on_fill(Side::Sell, 110, 20); // sell 20 -> close 10, open short 10
 
         assert_eq!(pnl.position(), -10);
@@ -214,8 +209,8 @@ mod tests {
     #[test]
     fn test_partial_close() {
         let mut pnl = PnlTracker::new();
-        pnl.on_fill(Side::Buy, 100, 20);  // long 20 @ 100
-        pnl.on_fill(Side::Sell, 110, 5);  // close 5 lots
+        pnl.on_fill(Side::Buy, 100, 20); // long 20 @ 100
+        pnl.on_fill(Side::Sell, 110, 5); // close 5 lots
 
         assert_eq!(pnl.position(), 15);
         // Realized = +1 * (110 - 100) * 5 = +50
@@ -227,8 +222,8 @@ mod tests {
     #[test]
     fn test_sell_then_buy_realizes_pnl() {
         let mut pnl = PnlTracker::new();
-        pnl.on_fill(Side::Sell, 200, 5);  // short 5 @ 200
-        pnl.on_fill(Side::Buy, 190, 5);   // cover 5 @ 190
+        pnl.on_fill(Side::Sell, 200, 5); // short 5 @ 200
+        pnl.on_fill(Side::Buy, 190, 5); // cover 5 @ 190
 
         assert_eq!(pnl.position(), 0);
         // Short P&L = -1 * (190 - 200) * 5 = -1 * -10 * 5 = +50

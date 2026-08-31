@@ -106,18 +106,10 @@ impl fmt::Display for RiskRejection {
                 )
             }
             RiskRejection::MarginEmergency { im_rate } => {
-                write!(
-                    f,
-                    "Margin emergency flatten: IM rate={:.4}",
-                    im_rate
-                )
+                write!(f, "Margin emergency flatten: IM rate={:.4}", im_rate)
             }
             RiskRejection::MarginCancelUnwind { im_rate } => {
-                write!(
-                    f,
-                    "Margin cancel and unwind: IM rate={:.4}",
-                    im_rate
-                )
+                write!(f, "Margin cancel and unwind: IM rate={:.4}", im_rate)
             }
         }
     }
@@ -251,7 +243,7 @@ impl PriceVelocityMonitor {
 ///
 /// Enforces all risk requirements in priority order:
 /// 1. Kill switch check (RISK-05, RISK-06)
-/// 1.5. Margin monitoring (RISK-11)
+///    1.5. Margin monitoring (RISK-11)
 /// 2. Stale data detection (RISK-08) -- recoverable: rejects while stale, resumes when fresh
 /// 3. Price velocity circuit breaker (RISK-10) -- recoverable: 30s cooldown then resumes
 /// 4. Daily loss limit (RISK-03) -- permanent: triggers kill switch
@@ -395,7 +387,7 @@ impl RiskManager {
         if feed_stale {
             self.stale_reject_count += 1;
             // Log every 10th rejection to avoid log spam
-            if self.stale_reject_count <= 1 || self.stale_reject_count % 10 == 0 {
+            if self.stale_reject_count <= 1 || self.stale_reject_count.is_multiple_of(10) {
                 tracing::warn!(
                     elapsed_secs = self.stale_threshold_secs,
                     reject_count = self.stale_reject_count,
@@ -447,8 +439,7 @@ impl RiskManager {
 
         // 4. Daily loss limit (RISK-03) -- permanent: triggers kill switch
         if self.daily_pnl_ticks < -self.max_daily_loss_ticks {
-            self.kill_switch
-                .trigger("Daily loss limit exceeded");
+            self.kill_switch.trigger("Daily loss limit exceeded");
             return Err(RiskRejection::DailyLossLimitExceeded {
                 loss_ticks: -self.daily_pnl_ticks,
                 limit_ticks: self.max_daily_loss_ticks,
@@ -621,7 +612,11 @@ mod tests {
         let mut monitor = PriceVelocityMonitor::new(20, 3.0);
         // Feed calm prices: 100, 101, 102, 103, 104 (all +1 tick moves)
         for price in 100..120 {
-            assert!(!monitor.update(price), "Should not breach in calm market at price {}", price);
+            assert!(
+                !monitor.update(price),
+                "Should not breach in calm market at price {}",
+                price
+            );
         }
     }
 
@@ -660,7 +655,11 @@ mod tests {
         }
 
         let result = rm.check_quote(&intent, mid, 0, false);
-        assert!(result.is_ok(), "Should pass when all conditions are healthy: {:?}", result);
+        assert!(
+            result.is_ok(),
+            "Should pass when all conditions are healthy: {:?}",
+            result
+        );
     }
 
     #[test]
@@ -711,10 +710,7 @@ mod tests {
 
         // Kill switch should be active
         assert!(ks.is_active());
-        assert_eq!(
-            ks.reason(),
-            Some("Daily loss limit exceeded".to_string())
-        );
+        assert_eq!(ks.reason(), Some("Daily loss limit exceeded".to_string()));
     }
 
     #[test]
@@ -746,10 +742,7 @@ mod tests {
         assert!(
             matches!(
                 result,
-                Err(RiskRejection::PositionLimitExceeded {
-                    side: "short",
-                    ..
-                })
+                Err(RiskRejection::PositionLimitExceeded { side: "short", .. })
             ),
             "Should reject ask when at max short position: {:?}",
             result
@@ -769,7 +762,11 @@ mod tests {
             ask_qty: Quantity::from_raw(1),
         };
         let result = rm.check_quote(&ask_only, mid, 10, false);
-        assert!(result.is_ok(), "Ask should pass at max long (reduces position): {:?}", result);
+        assert!(
+            result.is_ok(),
+            "Ask should pass at max long (reduces position): {:?}",
+            result
+        );
     }
 
     #[test]
@@ -808,10 +805,7 @@ mod tests {
 
         let result = rm.check_quote(&deviant_intent, mid, 0, false);
         assert!(
-            matches!(
-                result,
-                Err(RiskRejection::FatFingerPriceDeviation { .. })
-            ),
+            matches!(result, Err(RiskRejection::FatFingerPriceDeviation { .. })),
             "Should reject price too far from mid: {:?}",
             result
         );
@@ -894,7 +888,10 @@ mod tests {
             "Expected MarginEmergency, got {:?}",
             result
         );
-        assert!(ks.is_active(), "Kill switch should be active after emergency flatten");
+        assert!(
+            ks.is_active(),
+            "Kill switch should be active after emergency flatten"
+        );
     }
 
     #[test]
@@ -912,7 +909,10 @@ mod tests {
             result
         );
         // Kill switch should NOT be active (only emergency triggers it)
-        assert!(!ks.is_active(), "Kill switch should NOT be active for cancel/unwind");
+        assert!(
+            !ks.is_active(),
+            "Kill switch should NOT be active for cancel/unwind"
+        );
     }
 
     #[test]
@@ -927,7 +927,11 @@ mod tests {
 
         // Should still pass at position 0
         let result = rm.check_quote(&intent, mid, 0, false);
-        assert!(result.is_ok(), "ReduceLimits should pass at position 0: {:?}", result);
+        assert!(
+            result.is_ok(),
+            "ReduceLimits should pass at position 0: {:?}",
+            result
+        );
 
         // But now position 5 (effective limit) should reject
         let result = rm.check_quote(&intent, mid, 5, false);

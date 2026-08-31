@@ -1,10 +1,10 @@
-pub mod quote_intent;
-pub mod fixed_spread;
 pub mod avellaneda_stoikov;
+pub mod fixed_spread;
+pub mod quote_intent;
 
-pub use quote_intent::QuoteIntent;
-pub use fixed_spread::FixedSpreadState;
 pub use avellaneda_stoikov::AvellanedaStoikovState;
+pub use fixed_spread::FixedSpreadState;
+pub use quote_intent::QuoteIntent;
 
 use crate::book::metrics::BookMetrics;
 use crate::config::settings::StrategyConfig;

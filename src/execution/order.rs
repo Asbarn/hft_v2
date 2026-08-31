@@ -295,9 +295,7 @@ mod tests {
         let state = state.mark_sent(ts(1001)).unwrap();
         assert!(matches!(state, OrderState::Sent { .. }));
 
-        let state = state
-            .mark_acked(ts(1002), "EX123".to_string())
-            .unwrap();
+        let state = state.mark_acked(ts(1002), "EX123".to_string()).unwrap();
         assert!(matches!(state, OrderState::Acked { .. }));
         assert!(state.is_active());
 
@@ -316,9 +314,7 @@ mod tests {
             created_at: ts(1000),
         };
         let state = state.mark_sent(ts(1001)).unwrap();
-        let state = state
-            .mark_acked(ts(1002), "EX456".to_string())
-            .unwrap();
+        let state = state.mark_acked(ts(1002), "EX456".to_string()).unwrap();
         let state = state
             .mark_partial_fill(Quantity::from_raw(50), Price::from_ticks(49000))
             .unwrap();
@@ -343,9 +339,7 @@ mod tests {
             created_at: ts(1000),
         };
         let state = state.mark_sent(ts(1001)).unwrap();
-        let state = state
-            .mark_acked(ts(1002), "EX789".to_string())
-            .unwrap();
+        let state = state.mark_acked(ts(1002), "EX789".to_string()).unwrap();
         let state = state.mark_cancelled(ts(1003)).unwrap();
         assert!(matches!(state, OrderState::Cancelled { .. }));
         assert!(state.is_terminal());
@@ -357,9 +351,7 @@ mod tests {
             created_at: ts(1000),
         };
         let state = state.mark_sent(ts(1001)).unwrap();
-        let state = state
-            .mark_acked(ts(1002), "EX999".to_string())
-            .unwrap();
+        let state = state.mark_acked(ts(1002), "EX999".to_string()).unwrap();
         let state = state
             .mark_partial_fill(Quantity::from_raw(30), Price::from_ticks(48000))
             .unwrap();
@@ -426,9 +418,7 @@ mod tests {
             created_at: ts(1000),
         };
         let state = state.mark_sent(ts(1001)).unwrap();
-        let state = state
-            .mark_acked(ts(1002), "EX_TERM".to_string())
-            .unwrap();
+        let state = state.mark_acked(ts(1002), "EX_TERM".to_string()).unwrap();
         let state = state
             .mark_filled(ts(1003), Quantity::from_raw(100), Price::from_ticks(50000))
             .unwrap();
@@ -455,9 +445,7 @@ mod tests {
             created_at: ts(1000),
         };
         let state = state.mark_sent(ts(1001)).unwrap();
-        let state = state
-            .mark_rejected(ts(1002), "bad".to_string())
-            .unwrap();
+        let state = state.mark_rejected(ts(1002), "bad".to_string()).unwrap();
         // Terminal state: cannot transition further
         let result = state.mark_sent(ts(1003));
         assert!(result.is_err());
@@ -473,9 +461,7 @@ mod tests {
         let state = state.mark_sent(ts(1001)).unwrap();
         assert!(state.exchange_order_id().is_none());
 
-        let state = state
-            .mark_acked(ts(1002), "ORDER_123".to_string())
-            .unwrap();
+        let state = state.mark_acked(ts(1002), "ORDER_123".to_string()).unwrap();
         assert_eq!(state.exchange_order_id(), Some("ORDER_123"));
     }
 

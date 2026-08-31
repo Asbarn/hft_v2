@@ -37,9 +37,7 @@ pub struct ShadowOrderBook {
 impl ShadowOrderBook {
     /// Create a new empty shadow order book.
     pub fn new() -> Self {
-        Self {
-            orders: Vec::new(),
-        }
+        Self { orders: Vec::new() }
     }
 
     /// Place a new shadow order with queue position tracking.
@@ -172,8 +170,24 @@ mod tests {
     #[test]
     fn test_cancel_order() {
         let mut book = ShadowOrderBook::new();
-        book.place_order("p0".into(), Side::Buy, Price::from_ticks(100), Quantity::from_raw(1), 0, 0, 0);
-        book.place_order("p1".into(), Side::Sell, Price::from_ticks(110), Quantity::from_raw(1), 0, 0, 0);
+        book.place_order(
+            "p0".into(),
+            Side::Buy,
+            Price::from_ticks(100),
+            Quantity::from_raw(1),
+            0,
+            0,
+            0,
+        );
+        book.place_order(
+            "p1".into(),
+            Side::Sell,
+            Price::from_ticks(110),
+            Quantity::from_raw(1),
+            0,
+            0,
+            0,
+        );
 
         let cancelled = book.cancel_order("p0");
         assert!(cancelled.is_some());
@@ -186,8 +200,24 @@ mod tests {
     #[test]
     fn test_cancel_all() {
         let mut book = ShadowOrderBook::new();
-        book.place_order("p0".into(), Side::Buy, Price::from_ticks(100), Quantity::from_raw(1), 0, 0, 0);
-        book.place_order("p1".into(), Side::Sell, Price::from_ticks(110), Quantity::from_raw(1), 0, 0, 0);
+        book.place_order(
+            "p0".into(),
+            Side::Buy,
+            Price::from_ticks(100),
+            Quantity::from_raw(1),
+            0,
+            0,
+            0,
+        );
+        book.place_order(
+            "p1".into(),
+            Side::Sell,
+            Price::from_ticks(110),
+            Quantity::from_raw(1),
+            0,
+            0,
+            0,
+        );
 
         let cancelled = book.cancel_all();
         assert_eq!(cancelled.len(), 2);
@@ -197,9 +227,33 @@ mod tests {
     #[test]
     fn test_cancel_side() {
         let mut book = ShadowOrderBook::new();
-        book.place_order("b0".into(), Side::Buy, Price::from_ticks(100), Quantity::from_raw(1), 0, 0, 0);
-        book.place_order("b1".into(), Side::Buy, Price::from_ticks(99), Quantity::from_raw(1), 0, 0, 0);
-        book.place_order("s0".into(), Side::Sell, Price::from_ticks(110), Quantity::from_raw(1), 0, 0, 0);
+        book.place_order(
+            "b0".into(),
+            Side::Buy,
+            Price::from_ticks(100),
+            Quantity::from_raw(1),
+            0,
+            0,
+            0,
+        );
+        book.place_order(
+            "b1".into(),
+            Side::Buy,
+            Price::from_ticks(99),
+            Quantity::from_raw(1),
+            0,
+            0,
+            0,
+        );
+        book.place_order(
+            "s0".into(),
+            Side::Sell,
+            Price::from_ticks(110),
+            Quantity::from_raw(1),
+            0,
+            0,
+            0,
+        );
 
         let cancelled = book.cancel_side(Side::Buy);
         assert_eq!(cancelled.len(), 2);
@@ -213,11 +267,27 @@ mod tests {
         assert!(!book.has_bid());
         assert!(!book.has_ask());
 
-        book.place_order("b0".into(), Side::Buy, Price::from_ticks(100), Quantity::from_raw(1), 0, 0, 0);
+        book.place_order(
+            "b0".into(),
+            Side::Buy,
+            Price::from_ticks(100),
+            Quantity::from_raw(1),
+            0,
+            0,
+            0,
+        );
         assert!(book.has_bid());
         assert!(!book.has_ask());
 
-        book.place_order("s0".into(), Side::Sell, Price::from_ticks(110), Quantity::from_raw(1), 0, 0, 0);
+        book.place_order(
+            "s0".into(),
+            Side::Sell,
+            Price::from_ticks(110),
+            Quantity::from_raw(1),
+            0,
+            0,
+            0,
+        );
         assert!(book.has_bid());
         assert!(book.has_ask());
     }
@@ -228,10 +298,42 @@ mod tests {
         assert!(book.bid_price().is_none());
         assert!(book.ask_price().is_none());
 
-        book.place_order("b0".into(), Side::Buy, Price::from_ticks(100), Quantity::from_raw(1), 0, 0, 0);
-        book.place_order("b1".into(), Side::Buy, Price::from_ticks(99), Quantity::from_raw(1), 0, 0, 0);
-        book.place_order("s0".into(), Side::Sell, Price::from_ticks(110), Quantity::from_raw(1), 0, 0, 0);
-        book.place_order("s1".into(), Side::Sell, Price::from_ticks(111), Quantity::from_raw(1), 0, 0, 0);
+        book.place_order(
+            "b0".into(),
+            Side::Buy,
+            Price::from_ticks(100),
+            Quantity::from_raw(1),
+            0,
+            0,
+            0,
+        );
+        book.place_order(
+            "b1".into(),
+            Side::Buy,
+            Price::from_ticks(99),
+            Quantity::from_raw(1),
+            0,
+            0,
+            0,
+        );
+        book.place_order(
+            "s0".into(),
+            Side::Sell,
+            Price::from_ticks(110),
+            Quantity::from_raw(1),
+            0,
+            0,
+            0,
+        );
+        book.place_order(
+            "s1".into(),
+            Side::Sell,
+            Price::from_ticks(111),
+            Quantity::from_raw(1),
+            0,
+            0,
+            0,
+        );
 
         assert_eq!(book.bid_price().unwrap(), Price::from_ticks(100));
         assert_eq!(book.ask_price().unwrap(), Price::from_ticks(110));

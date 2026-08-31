@@ -5,14 +5,14 @@ use alloc_counter::AllocCounterSystem;
 #[global_allocator]
 static A: AllocCounterSystem = AllocCounterSystem;
 
-pub mod core;
-pub mod config;
-pub mod logging;
-pub mod feed;
 pub mod book;
-pub mod execution;
-pub mod risk;
-pub mod strategy;
+pub mod config;
+pub mod core;
 pub mod engine;
-pub mod signals;
+pub mod execution;
+pub mod feed;
+pub mod logging;
 pub mod paper;
+pub mod risk;
+pub mod signals;
+pub mod strategy;

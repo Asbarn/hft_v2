@@ -59,9 +59,10 @@ impl KillSwitch {
 
         // Record the first trigger reason
         if let Ok(mut guard) = self.reason.lock()
-            && guard.is_none() {
-                *guard = Some(reason.to_string());
-            }
+            && guard.is_none()
+        {
+            *guard = Some(reason.to_string());
+        }
 
         // Cancel the token for async shutdown coordination
         self.cancel_token.cancel();

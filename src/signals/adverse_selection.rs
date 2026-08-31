@@ -1,15 +1,15 @@
-/// Adverse selection detector for market making.
-///
-/// After each fill, records the mid-price at fill time. After a configurable
-/// look-ahead window (measured in book update ticks), measures how the mid-price
-/// moved. If the price moved against the filled side (down after buying, up after
-/// selling), the fill is classified as "toxic" (adversely selected).
-///
-/// The toxicity score is an EWMA over evaluated fills: 1.0 = every fill was
-/// adversely selected, 0.0 = no fills were adversely selected.
-///
-/// Zero-allocation: uses a fixed-size array for pending fills, suitable for the
-/// hot-path strategy thread.
+//! Adverse selection detector for market making.
+//!
+//! After each fill, records the mid-price at fill time. After a configurable
+//! look-ahead window (measured in book update ticks), measures how the mid-price
+//! moved. If the price moved against the filled side (down after buying, up after
+//! selling), the fill is classified as "toxic" (adversely selected).
+//!
+//! The toxicity score is an EWMA over evaluated fills: 1.0 = every fill was
+//! adversely selected, 0.0 = no fills were adversely selected.
+//!
+//! Zero-allocation: uses a fixed-size array for pending fills, suitable for the
+//! hot-path strategy thread.
 
 /// Maximum number of fills that can be pending evaluation simultaneously.
 const MAX_PENDING_FILLS: usize = 16;
@@ -26,7 +26,7 @@ const TOXICITY_LAMBDA: f64 = 0.9;
 const MIN_EVALUATED: u64 = 5;
 
 /// A fill awaiting evaluation (stored inline, Copy for zero-allocation).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct PendingFill {
     /// 0 = Buy, 1 = Sell (matches HotPathEvent convention).
     side: u8,
@@ -34,16 +34,6 @@ struct PendingFill {
     mid_at_fill: i64,
     /// Book update tick count when the fill was recorded.
     tick_at_fill: u64,
-}
-
-impl Default for PendingFill {
-    fn default() -> Self {
-        Self {
-            side: 0,
-            mid_at_fill: 0,
-            tick_at_fill: 0,
-        }
-    }
 }
 
 /// Tracks flow toxicity from adverse selection on recent fills.
@@ -58,6 +48,12 @@ pub struct AdverseSelectionDetector {
     toxicity_ewma: f64,
     /// Total number of evaluated fills (for warmup gate).
     evaluated_count: u64,
+}
+
+impl Default for AdverseSelectionDetector {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AdverseSelectionDetector {
@@ -116,8 +112,8 @@ impl AdverseSelectionDetector {
                 if self.evaluated_count == 0 {
                     self.toxicity_ewma = observation;
                 } else {
-                    self.toxicity_ewma =
-                        TOXICITY_LAMBDA * self.toxicity_ewma + (1.0 - TOXICITY_LAMBDA) * observation;
+                    self.toxicity_ewma = TOXICITY_LAMBDA * self.toxicity_ewma
+                        + (1.0 - TOXICITY_LAMBDA) * observation;
                 }
                 self.evaluated_count += 1;
 
@@ -279,7 +275,11 @@ mod tests {
         }
 
         assert_eq!(det.evaluated_count(), 3);
-        assert_eq!(det.toxicity(), 0.0, "Below warmup threshold, toxicity should be 0.0");
+        assert_eq!(
+            det.toxicity(),
+            0.0,
+            "Below warmup threshold, toxicity should be 0.0"
+        );
     }
 
     #[test]

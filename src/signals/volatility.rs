@@ -114,8 +114,11 @@ mod tests {
         est.update(1002);
         est.update(1001);
         // After 2 returns, variance = (4 + 1) / 2 = 2.5
-        assert!((est.variance() - 2.5).abs() < 1e-10,
-            "SMA variance should be 2.5, got {}", est.variance());
+        assert!(
+            (est.variance() - 2.5).abs() < 1e-10,
+            "SMA variance should be 2.5, got {}",
+            est.variance()
+        );
     }
 
     #[test]
@@ -133,8 +136,10 @@ mod tests {
         est.update(1010);
         let var_after = est.variance();
         let expected = 0.86 * var_before + 0.14 * 4.0;
-        assert!((var_after - expected).abs() < 1e-10,
-            "EWMA variance should be {expected}, got {var_after}");
+        assert!(
+            (var_after - expected).abs() < 1e-10,
+            "EWMA variance should be {expected}, got {var_after}"
+        );
     }
 
     #[test]
@@ -145,7 +150,10 @@ mod tests {
             est.update(1000);
         }
         assert!(est.is_warm());
-        assert!(est.volatility().abs() < 1e-10,
-            "zero movement should yield zero volatility, got {}", est.volatility());
+        assert!(
+            est.volatility().abs() < 1e-10,
+            "zero movement should yield zero volatility, got {}",
+            est.volatility()
+        );
     }
 }

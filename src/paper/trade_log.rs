@@ -56,10 +56,7 @@ impl TradeLogger {
     /// Opens the file in append mode (creates if it does not exist).
     /// Uses a 16KB BufWriter for write batching.
     pub fn new(path: &Path) -> std::io::Result<Self> {
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?;
+        let file = OpenOptions::new().create(true).append(true).open(path)?;
         let writer = BufWriter::with_capacity(16 * 1024, file);
         Ok(Self {
             writer,
@@ -72,8 +69,7 @@ impl TradeLogger {
     /// Serializes the entry to JSON, writes it as a single line with a newline terminator.
     /// Flushes the buffer every 100 entries for batched writes.
     pub fn log(&mut self, entry: &TradeLogEntry) -> std::io::Result<()> {
-        let json = serde_json::to_string(entry)
-            .map_err(std::io::Error::other)?;
+        let json = serde_json::to_string(entry).map_err(std::io::Error::other)?;
         self.writer.write_all(json.as_bytes())?;
         self.writer.write_all(b"\n")?;
         self.entry_count += 1;

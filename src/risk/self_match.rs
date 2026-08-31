@@ -132,20 +132,10 @@ mod tests {
 
     #[test]
     fn test_both_sides_no_book_is_safe() {
-        let result = check_self_match(
-            Side::Buy,
-            Price::from_ticks(50000),
-            None,
-            None,
-        );
+        let result = check_self_match(Side::Buy, Price::from_ticks(50000), None, None);
         assert!(result.is_ok());
 
-        let result = check_self_match(
-            Side::Sell,
-            Price::from_ticks(50000),
-            None,
-            None,
-        );
+        let result = check_self_match(Side::Sell, Price::from_ticks(50000), None, None);
         assert!(result.is_ok());
     }
 }

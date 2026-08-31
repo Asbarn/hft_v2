@@ -1,5 +1,5 @@
-use crate::core::types::Price;
 use super::book::ArrayOrderBook;
+use crate::core::types::Price;
 
 /// Computed metrics from the current order book state.
 pub struct BookMetrics {
@@ -35,8 +35,7 @@ impl BookMetrics {
         // Microprice: weighted by opposite-side quantities (in tick-space)
         let total_qty = bid_qty + ask_qty;
         let microprice = if total_qty > 0.0 {
-            (best_bid.as_ticks() as f64 * ask_qty
-                + best_ask.as_ticks() as f64 * bid_qty)
+            (best_bid.as_ticks() as f64 * ask_qty + best_ask.as_ticks() as f64 * bid_qty)
                 / total_qty
         } else {
             mid_ticks as f64

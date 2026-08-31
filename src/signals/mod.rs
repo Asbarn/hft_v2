@@ -1,18 +1,18 @@
 pub mod adverse_selection;
-pub mod ofi;
-pub mod volatility;
 pub mod book_imbalance;
 pub mod funding;
+pub mod ofi;
+pub mod volatility;
 
 use crate::book::book::ArrayOrderBook;
 use crate::book::metrics::BookMetrics;
 use crate::config::settings::SignalsConfig;
 use crate::feed::ticker_state::TickerState;
 
+use book_imbalance::compute_imbalance_n;
+use funding::FundingRateMonitor;
 use ofi::OfiEstimator;
 use volatility::EwmaVolEstimator;
-use funding::FundingRateMonitor;
-use book_imbalance::compute_imbalance_n;
 
 /// All signals computed for a single tick. Immutable once created.
 pub struct BookSignals {
@@ -257,7 +257,11 @@ mod tests {
             let signals = signals.unwrap();
             // Before 17 returns, all_warm should be false
             // (we have at most 10 observations here)
-            assert!(!signals.all_warm, "should not be warm after {} ticks", i + 1);
+            assert!(
+                !signals.all_warm,
+                "should not be warm after {} ticks",
+                i + 1
+            );
         }
     }
 
@@ -309,11 +313,13 @@ mod tests {
         // Imbalance should be in [-1, 1]
         assert!(
             signals.imbalance_5 >= -1.0 && signals.imbalance_5 <= 1.0,
-            "imbalance_5 out of range: {}", signals.imbalance_5
+            "imbalance_5 out of range: {}",
+            signals.imbalance_5
         );
         assert!(
             signals.imbalance_10 >= -1.0 && signals.imbalance_10 <= 1.0,
-            "imbalance_10 out of range: {}", signals.imbalance_10
+            "imbalance_10 out of range: {}",
+            signals.imbalance_10
         );
         // Funding rate from ticker state
         assert!(signals.funding_rate.is_some());

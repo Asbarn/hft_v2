@@ -56,11 +56,7 @@ impl Reconciler {
     /// On mismatch:
     /// - First occurrence: log warning, increment counter
     /// - 2+ consecutive: log error, reset internal state to match exchange
-    pub async fn reconcile(
-        &mut self,
-        rest_client: &BybitRestClient,
-        symbol: &str,
-    ) -> Result<()> {
+    pub async fn reconcile(&mut self, rest_client: &BybitRestClient, symbol: &str) -> Result<()> {
         // Self-throttle: skip if not enough time has passed
         if self.last_reconcile_time.elapsed() < self.interval {
             return Ok(());

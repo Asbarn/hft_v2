@@ -61,9 +61,7 @@ impl FixedSpreadState {
         let spread_floor = config.min_spread_ticks.max(fee_floor);
 
         // Base offset: at least half_spread_ticks, but also at least spread_floor/2
-        let base_offset = config
-            .half_spread_ticks
-            .max(spread_floor / 2);
+        let base_offset = config.half_spread_ticks.max(spread_floor / 2);
 
         // Apply skew to each side
         let mut bid_offset = base_offset - skew_ticks;

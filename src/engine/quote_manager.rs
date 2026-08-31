@@ -154,12 +154,7 @@ impl QuoteManager {
 
                             // Create new order
                             self.submit_new_order(
-                                side,
-                                new_price,
-                                intent_qty,
-                                engine,
-                                best_bid,
-                                best_ask,
+                                side, new_price, intent_qty, engine, best_bid, best_ask,
                             )
                             .await?;
                         }
@@ -170,15 +165,8 @@ impl QuoteManager {
 
             // Case 2: No resting order AND intent has a price -> submit new
             (false, Some(new_price)) => {
-                self.submit_new_order(
-                    side,
-                    new_price,
-                    intent_qty,
-                    engine,
-                    best_bid,
-                    best_ask,
-                )
-                .await?;
+                self.submit_new_order(side, new_price, intent_qty, engine, best_bid, best_ask)
+                    .await?;
             }
 
             // Case 3: Resting order exists AND intent has None -> cancel
@@ -236,7 +224,8 @@ impl QuoteManager {
             let price_f64 = price.to_f64(self.tick_size);
             let notional = qty.to_f64(self.lot_size) * price_f64;
             if notional < self.min_order_notional && price_f64 > 0.0 {
-                let min_lots = (self.min_order_notional / (price_f64 * self.lot_size)).ceil() as u64;
+                let min_lots =
+                    (self.min_order_notional / (price_f64 * self.lot_size)).ceil() as u64;
                 let bumped = Quantity::from_raw(min_lots);
                 tracing::debug!(
                     side = %side,
@@ -255,7 +244,15 @@ impl QuoteManager {
         };
 
         match engine
-            .submit_order(side, Some(price), qty, Urgency::Passive, best_bid, best_ask, false)
+            .submit_order(
+                side,
+                Some(price),
+                qty,
+                Urgency::Passive,
+                best_bid,
+                best_ask,
+                false,
+            )
             .await
         {
             Ok(order_link_id) => {
@@ -288,27 +285,26 @@ impl QuoteManager {
     ///
     /// For emergency shutdown, use `rest_client.cancel_all_orders()` directly
     /// which is atomic and handles up to 500 orders in one API call.
-    pub async fn cancel_all_resting(
-        &mut self,
-        engine: &mut ExecutionEngine,
-    ) -> Result<()> {
+    pub async fn cancel_all_resting(&mut self, engine: &mut ExecutionEngine) -> Result<()> {
         if let Some(bid) = self.resting_bid.take()
-            && let Err(e) = engine.cancel_order(&bid.order_link_id).await {
-                tracing::warn!(
-                    order_link_id = %bid.order_link_id,
-                    error = %e,
-                    "Failed to cancel resting bid"
-                );
-            }
+            && let Err(e) = engine.cancel_order(&bid.order_link_id).await
+        {
+            tracing::warn!(
+                order_link_id = %bid.order_link_id,
+                error = %e,
+                "Failed to cancel resting bid"
+            );
+        }
 
         if let Some(ask) = self.resting_ask.take()
-            && let Err(e) = engine.cancel_order(&ask.order_link_id).await {
-                tracing::warn!(
-                    order_link_id = %ask.order_link_id,
-                    error = %e,
-                    "Failed to cancel resting ask"
-                );
-            }
+            && let Err(e) = engine.cancel_order(&ask.order_link_id).await
+        {
+            tracing::warn!(
+                order_link_id = %ask.order_link_id,
+                error = %e,
+                "Failed to cancel resting ask"
+            );
+        }
 
         Ok(())
     }
@@ -328,25 +324,27 @@ impl QuoteManager {
         }
 
         if let Some(bid) = &self.resting_bid
-            && bid.order_link_id == order_link_id {
-                tracing::debug!(
-                    order_link_id = %order_link_id,
-                    status = new_status,
-                    "Clearing resting bid"
-                );
-                self.resting_bid = None;
-                return;
-            }
+            && bid.order_link_id == order_link_id
+        {
+            tracing::debug!(
+                order_link_id = %order_link_id,
+                status = new_status,
+                "Clearing resting bid"
+            );
+            self.resting_bid = None;
+            return;
+        }
 
         if let Some(ask) = &self.resting_ask
-            && ask.order_link_id == order_link_id {
-                tracing::debug!(
-                    order_link_id = %order_link_id,
-                    status = new_status,
-                    "Clearing resting ask"
-                );
-                self.resting_ask = None;
-            }
+            && ask.order_link_id == order_link_id
+        {
+            tracing::debug!(
+                order_link_id = %order_link_id,
+                status = new_status,
+                "Clearing resting ask"
+            );
+            self.resting_ask = None;
+        }
     }
 
     /// Get the current resting bid price, if any.

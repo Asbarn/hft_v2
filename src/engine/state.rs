@@ -132,8 +132,7 @@ impl PersistedState {
         // Compute realized P&L for the closing portion of the fill
         let pnl_delta = if fill_price_ticks > 0 && self.avg_entry_price_ticks > 0 {
             // Determine if this fill reduces the position
-            let is_reducing = (old_pos > 0 && signed_qty < 0)
-                || (old_pos < 0 && signed_qty > 0);
+            let is_reducing = (old_pos > 0 && signed_qty < 0) || (old_pos < 0 && signed_qty > 0);
             if is_reducing {
                 let close_qty = qty_lots.min(old_pos.unsigned_abs());
                 if old_pos > 0 {

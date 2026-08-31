@@ -76,7 +76,9 @@ impl TickerState {
 
     /// Get the current funding rate as f64 (if available).
     pub fn funding_rate_f64(&self) -> Option<f64> {
-        self.funding_rate.as_ref().and_then(|s| s.parse::<f64>().ok())
+        self.funding_rate
+            .as_ref()
+            .and_then(|s| s.parse::<f64>().ok())
     }
 
     /// Get the current mark price as string (if available).
@@ -92,8 +94,8 @@ impl TickerState {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::messages::TickerData;
+    use super::*;
 
     fn make_snapshot() -> TickerData {
         TickerData {

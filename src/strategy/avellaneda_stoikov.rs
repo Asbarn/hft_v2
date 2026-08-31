@@ -232,11 +232,8 @@ impl AvellanedaStoikovState {
         let gamma = Self::dynamic_gamma(as_cfg.gamma_base, position, config.max_position_lots);
 
         // 3. Flattening multiplier: increase gamma further near end of session
-        let flatten_mult = Self::flatten_gamma_multiplier(
-            tau,
-            as_cfg.flatten_threshold,
-            as_cfg.flatten_factor,
-        );
+        let flatten_mult =
+            Self::flatten_gamma_multiplier(tau, as_cfg.flatten_threshold, as_cfg.flatten_factor);
         let gamma = gamma * flatten_mult;
 
         // 4. Volatility from signals (fast EWMA, already in tick-space)
@@ -276,8 +273,7 @@ impl AvellanedaStoikovState {
         let reservation = reservation + as_cfg.ofi_skew_factor * signals.log_ofi;
 
         // 8. Optimal spread (clamped to max_spread_ticks to prevent absurdly wide quotes)
-        let spread = Self::optimal_spread(gamma, sigma, tau, kappa)
-            .min(as_cfg.max_spread_ticks);
+        let spread = Self::optimal_spread(gamma, sigma, tau, kappa).min(as_cfg.max_spread_ticks);
 
         // 8b. Widen spread when adverse selection is detected
         let spread = if as_cfg.toxicity_spread_factor > 0.0 && signals.toxicity > 0.0 {
@@ -406,30 +402,21 @@ mod tests {
     fn test_reservation_price_zero_inventory() {
         // r = 1000.0 - 0 * 0.1 * 25 * 1.0 = 1000.0
         let r = AvellanedaStoikovState::reservation_price(1000.0, 0.0, 0.1, 5.0, 1.0);
-        assert!(
-            (r - 1000.0).abs() < 1e-10,
-            "Expected 1000.0, got {r}"
-        );
+        assert!((r - 1000.0).abs() < 1e-10, "Expected 1000.0, got {r}");
     }
 
     #[test]
     fn test_reservation_price_long_position() {
         // r = 1000.0 - 10 * 0.1 * 25 * 1.0 = 1000.0 - 25.0 = 975.0
         let r = AvellanedaStoikovState::reservation_price(1000.0, 10.0, 0.1, 5.0, 1.0);
-        assert!(
-            (r - 975.0).abs() < 1e-10,
-            "Expected 975.0, got {r}"
-        );
+        assert!((r - 975.0).abs() < 1e-10, "Expected 975.0, got {r}");
     }
 
     #[test]
     fn test_reservation_price_short_position() {
         // r = 1000.0 - (-5) * 0.1 * 25 * 0.5 = 1000.0 + 6.25 = 1006.25
         let r = AvellanedaStoikovState::reservation_price(1000.0, -5.0, 0.1, 5.0, 0.5);
-        assert!(
-            (r - 1006.25).abs() < 1e-10,
-            "Expected 1006.25, got {r}"
-        );
+        assert!((r - 1006.25).abs() < 1e-10, "Expected 1006.25, got {r}");
     }
 
     // ===== 2. optimal_spread tests =====
@@ -441,10 +428,7 @@ mod tests {
         //       = 2.5 + 20 * 0.06454 ~= 2.5 + 1.2908 ~= 3.7908
         let s = AvellanedaStoikovState::optimal_spread(0.1, 5.0, 1.0, 1.5);
         let expected = 0.1 * 25.0 * 1.0 + (2.0 / 0.1) * (1.0 + 0.1 / 1.5_f64).ln();
-        assert!(
-            (s - expected).abs() < 1e-6,
-            "Expected ~{expected}, got {s}"
-        );
+        assert!((s - expected).abs() < 1e-6, "Expected ~{expected}, got {s}");
     }
 
     #[test]

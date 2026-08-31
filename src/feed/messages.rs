@@ -120,41 +120,50 @@ impl WsMessage {
 
     /// Returns true if this is a trade message (publicTrade.* topic).
     pub fn is_trade(&self) -> bool {
-        self.topic.as_ref().is_some_and(|t| t.starts_with("publicTrade."))
+        self.topic
+            .as_ref()
+            .is_some_and(|t| t.starts_with("publicTrade."))
     }
 
     /// Returns true if this is a ticker message (tickers.* topic).
     pub fn is_ticker(&self) -> bool {
-        self.topic.as_ref().is_some_and(|t| t.starts_with("tickers."))
+        self.topic
+            .as_ref()
+            .is_some_and(|t| t.starts_with("tickers."))
     }
 
     /// Returns true if this is an orderbook message (orderbook.* topic).
     pub fn is_orderbook(&self) -> bool {
-        self.topic.as_ref().is_some_and(|t| t.starts_with("orderbook."))
+        self.topic
+            .as_ref()
+            .is_some_and(|t| t.starts_with("orderbook."))
     }
 
     /// Try to parse the data field as OrderbookData.
     pub fn as_orderbook_data(&self) -> Option<OrderbookData> {
-        self.data.as_ref().and_then(|v| serde_json::from_value(v.clone()).ok())
+        self.data
+            .as_ref()
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
     }
 
     /// Try to parse the data field as Vec<TradeData>.
     pub fn as_trade_data(&self) -> Option<Vec<TradeData>> {
-        self.data.as_ref().and_then(|v| serde_json::from_value(v.clone()).ok())
+        self.data
+            .as_ref()
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
     }
 
     /// Try to parse the data field as TickerData.
     pub fn as_ticker_data(&self) -> Option<TickerData> {
-        self.data.as_ref().and_then(|v| serde_json::from_value(v.clone()).ok())
+        self.data
+            .as_ref()
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
     }
 
     /// Returns true if this is a server-restart snapshot (u=1).
     /// On server restart, the entire book must be re-initialized.
     pub fn is_server_restart(&self) -> bool {
-        self.is_snapshot()
-            && self
-                .as_orderbook_data()
-                .is_some_and(|d| d.u == 1)
+        self.is_snapshot() && self.as_orderbook_data().is_some_and(|d| d.u == 1)
     }
 }
 
@@ -400,7 +409,9 @@ mod tests {
         assert!(msg.is_ticker());
         assert!(msg.is_delta());
 
-        let ticker = msg.as_ticker_data().expect("failed to parse ticker delta data");
+        let ticker = msg
+            .as_ticker_data()
+            .expect("failed to parse ticker delta data");
         assert_eq!(ticker.symbol.as_deref(), Some("BTCUSDT"));
         assert_eq!(ticker.last_price.as_deref(), Some("16579.00"));
         assert_eq!(ticker.bid1_price.as_deref(), Some("16578.50"));

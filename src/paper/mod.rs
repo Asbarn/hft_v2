@@ -4,9 +4,9 @@
 //! and trade log audit trail. The fill model is conservative by design:
 //! paper trading should underperform live trading.
 
-pub mod shadow_order;
 pub mod fill_sim;
 pub mod pnl;
+pub mod shadow_order;
 pub mod trade_log;
 
 use crate::book::book::ArrayOrderBook;
@@ -58,12 +58,7 @@ impl PaperExecutionEngine {
     /// - If intent has a price that differs from current shadow, cancel old and place new
     /// - If intent has None for a side, cancel that side's shadow order
     /// - Queue-ahead quantity is read from the live order book at placement time
-    pub fn reconcile_quotes(
-        &mut self,
-        intent: &QuoteIntent,
-        book: &ArrayOrderBook,
-        now_ms: u64,
-    ) {
+    pub fn reconcile_quotes(&mut self, intent: &QuoteIntent, book: &ArrayOrderBook, now_ms: u64) {
         // Reconcile bid side
         let current_bid = self.shadow_book.bid_price();
         match (intent.bid_price, current_bid) {
@@ -130,19 +125,14 @@ impl PaperExecutionEngine {
     /// Simulate fills against recent trade flow and update P&L.
     ///
     /// Returns the list of simulated fills for logging/audit purposes.
-    pub fn simulate_fills(
-        &mut self,
-        trades: &[Trade],
-        now_ms: u64,
-    ) -> Vec<SimulatedFill> {
-        let fills = self.fill_sim.check_fills(&mut self.shadow_book, trades, now_ms);
+    pub fn simulate_fills(&mut self, trades: &[Trade], now_ms: u64) -> Vec<SimulatedFill> {
+        let fills = self
+            .fill_sim
+            .check_fills(&mut self.shadow_book, trades, now_ms);
 
         for fill in &fills {
-            self.pnl.on_fill(
-                fill.side,
-                fill.price.as_ticks(),
-                fill.qty.as_raw(),
-            );
+            self.pnl
+                .on_fill(fill.side, fill.price.as_ticks(), fill.qty.as_raw());
         }
 
         fills
@@ -189,8 +179,14 @@ mod tests {
 
         assert!(engine.shadow_book().has_bid());
         assert!(engine.shadow_book().has_ask());
-        assert_eq!(engine.shadow_book().bid_price(), Some(Price::from_ticks(1000)));
-        assert_eq!(engine.shadow_book().ask_price(), Some(Price::from_ticks(1010)));
+        assert_eq!(
+            engine.shadow_book().bid_price(),
+            Some(Price::from_ticks(1000))
+        );
+        assert_eq!(
+            engine.shadow_book().ask_price(),
+            Some(Price::from_ticks(1010))
+        );
     }
 
     #[test]
@@ -221,8 +217,13 @@ mod tests {
         // Manually place a buy order with zero queue ahead
         engine.shadow_book = ShadowOrderBook::new();
         engine.shadow_book.place_order(
-            "p0".into(), Side::Buy, Price::from_ticks(1000),
-            Quantity::from_raw(10), 0, 0, 0,
+            "p0".into(),
+            Side::Buy,
+            Price::from_ticks(1000),
+            Quantity::from_raw(10),
+            0,
+            0,
+            0,
         );
 
         // Simulate fill with a sell trade at the same price
@@ -240,8 +241,13 @@ mod tests {
 
         // Buy fill
         engine.shadow_book.place_order(
-            "b0".into(), Side::Buy, Price::from_ticks(100),
-            Quantity::from_raw(5), 0, 0, 0,
+            "b0".into(),
+            Side::Buy,
+            Price::from_ticks(100),
+            Quantity::from_raw(5),
+            0,
+            0,
+            0,
         );
         let trades = vec![make_trade(100, 1, Side::Sell, 1)];
         engine.simulate_fills(&trades, 1);
@@ -249,8 +255,13 @@ mod tests {
 
         // Sell fill at higher price
         engine.shadow_book.place_order(
-            "s0".into(), Side::Sell, Price::from_ticks(110),
-            Quantity::from_raw(5), 0, 0, 0,
+            "s0".into(),
+            Side::Sell,
+            Price::from_ticks(110),
+            Quantity::from_raw(5),
+            0,
+            0,
+            0,
         );
         let trades2 = vec![make_trade(110, 1, Side::Buy, 2)];
         engine.simulate_fills(&trades2, 2);
